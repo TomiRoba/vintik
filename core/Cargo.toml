@@ -1,0 +1,16 @@
+[package]
+name = "repair-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Platform independent game: puzzle rules, levels, renderer, interface, sound"
+
+[dependencies]
+glam = "0.29"
+glow = "0.16"
+earcutr = "0.4"
+fontdue = "0.9"
+
+[lints.clippy]
+too_many_arguments = "allow"
+needless_range_loop = "allow"

@@ -1,0 +1,109 @@
+package io.github.tomiroba.vintik;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+
+import java.util.Locale;
+
+/** Thin shell around the game: window, saving, sound and updates. */
+public final class MainActivity extends Activity {
+    private GameView view;
+    private final Sound sound = new Sound();
+    private Updater updater;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        Window w = getWindow();
+        if (Build.VERSION.SDK_INT >= 28) {
+            w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
+        final SharedPreferences prefs = getSharedPreferences("game", MODE_PRIVATE);
+        Native.create(Locale.getDefault().getLanguage(), prefs.getString("save", ""), (int) System.nanoTime());
+        view = new GameView(this, text -> prefs.edit().putString("save", text).apply());
+        setContentView(view);
+        fullscreen();
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, this::goBack);
+        }
+        // Empty until the repository is public.
+        if (!getString(R.string.update_url).isEmpty()) {
+            updater = new Updater(this, new Updater.Listener() {
+                private String version = "";
+
+                private void tell(int state, float progress) {
+                    final String v = version;
+                    view.run(() -> Native.update(state, v, progress));
+                }
+
+                @Override public void onFound(String v) { version = v; tell(1, 0); }
+                @Override public void onProgress(float p) { tell(1, p); }
+                @Override public void onInstalling() { tell(2, 1); }
+                @Override public void onUpToDate() { tell(0, 0); }
+
+                @Override
+                public void onFailed() {
+                    // Without a connection there is nothing to tell.
+                    if (version.isEmpty()) return;
+                    tell(3, 1);
+                    view.postDelayed(() -> tell(0, 0), 3500);
+                }
+            });
+            updater.start();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void fullscreen() {
+        view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) fullscreen();
+    }
+
+    private void goBack() {
+        view.run(() -> {
+            if (!Native.back()) runOnUiThread(() -> moveTaskToBack(true));
+        });
+    }
+
+    @Override
+    public void onBackPressed() {
+        goBack();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        view.onResume();
+        view.requestRender();
+        sound.resume();
+    }
+
+    @Override
+    protected void onPause() {
+        sound.pause();
+        // No frame follows, so the text is stored right here.
+        view.queueEvent(() -> {
+            Native.suspend();
+            view.store();
+        });
+        view.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (updater != null) updater.release();
+        super.onDestroy();
+    }
+}

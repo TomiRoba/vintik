@@ -1,0 +1,14 @@
+[package]
+name = "repair-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "JNI bindings of the game"
+
+[lib]
+name = "repair"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+repair-core = { path = "../../core" }
+jni = { version = "0.21", default-features = false }

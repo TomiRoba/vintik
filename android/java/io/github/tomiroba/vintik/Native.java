@@ -1,0 +1,27 @@
+package io.github.tomiroba.vintik;
+
+/** Bindings of the Rust core. Everything except {@link #sound} belongs to the GL thread. */
+final class Native {
+    static final int MORE = 1, LIGHT = 2, STRONG = 4;
+
+    static {
+        System.loadLibrary("repair");
+    }
+
+    static native void create(String locale, String save, int seed);
+    /** Returns an error message or null. */
+    static native String attach();
+    static native void resize(int w, int h, float density, float left, float top, float right, float bottom);
+    static native int frame(float dt);
+    static native float scale();
+    static native void touch(int action, int id, float x, float y);
+    static native boolean back();
+    static native void suspend();
+    static native String save();
+    static native void update(int state, String version, float progress);
+    /** Fills interleaved stereo samples; called on the sound thread. */
+    static native void sound(int rate, short[] out);
+
+    private Native() {
+    }
+}

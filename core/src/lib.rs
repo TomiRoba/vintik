@@ -1,0 +1,19 @@
+//! Core of the game. The platform shells only pass on touches, provide an
+//! OpenGL ES 2.0 context, play samples and store the save text.
+
+pub mod app;
+pub mod audio;
+pub mod bench;
+pub mod canvas;
+pub mod faces;
+pub mod gfx;
+pub mod kit;
+pub mod lang;
+pub mod levels;
+pub mod mesh;
+pub mod model;
+pub mod repair;
+pub mod story;
+pub mod theme;
+
+pub use glow;

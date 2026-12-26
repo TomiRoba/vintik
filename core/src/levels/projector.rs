@@ -1,0 +1,56 @@
+use crate::kit::*;
+
+pub fn level() -> Level {
+    let reel = |c: u32| {
+        let mut p = plate(1.3, 1.3, 0.12, 0.65, c, O);
+        for i in 0..5 {
+            let a = (i as f32 * 72.0 + 18.0).to_radians();
+            p = p.drill(a.cos() * 0.38, a.sin() * 0.38, 0.17);
+        }
+        vec![p, rod(0.13, 0.2, DARK, O, Z), hoop(0.55, 0.3, 0.08, INK, [0.0, 0.0, -0.09], Z)]
+    };
+    let mut light = body(vec![cone(0.2, 0.95, 2.0, 0xFFF3C0, [2.75, 0.15, 0.0], X).glass(0.3)]).named("Light");
+    light.id = "beam".into();
+    let mut parts = vec![
+        body(vec![
+            frame(2.4, 1.7, 1.0, 0.2, 0.1, NAVY, O),
+            plate(2.3, 1.6, 0.08, 0.16, SAND, [0.0, 0.0, -0.44]),
+            block(0.2, 0.9, 0.2, NAVY, [-0.75, 1.1, 0.0]), block(0.2, 0.9, 0.2, NAVY, [0.75, 1.1, 0.0]),
+            rod(0.06, 0.5, STEEL, [-0.75, 1.45, 0.2], Z), rod(0.06, 0.5, STEEL, [0.75, 1.45, 0.2], Z),
+            block(2.0, 0.16, 1.2, DARK, [0.0, -0.95, 0.0]),
+            hoop(0.32, 0.24, 0.12, STEEL, [1.24, 0.15, 0.0], X),
+            rod(0.05, 0.5, STEEL, [0.45, 0.32, -0.1], Z), rod(0.05, 0.5, STEEL, [0.42, -0.35, -0.1], Z),
+            block(0.4, 0.2, 0.3, DARK, [-0.6, -0.5, -0.1]),
+            block(0.4, 0.26, 0.2, GREEN, [-0.05, -0.6, 0.0]),
+        ]),
+        part("reel1", "Film reel", [-0.75, 1.5, 0.5], F, reel(CORAL)).fit("reel").can(&[Cracked, Dirty]),
+        part("reel2", "Film reel", [0.75, 1.5, 0.5], F, reel(MUSTARD)).fit("reel2").can(&[Worn, Dirty]),
+        part("lamp", "Projector lamp", [-0.6, -0.2, -0.05], F, vec![
+            rod(0.16, 0.2, BRASS, [0.0, -0.14, 0.0], Y), blob(0.25, [1.0, 1.25, 1.0], WHITE, [0.0, 0.22, 0.0]).lit(),
+        ]).by(&["door"]).can(&[Worn]),
+        part("gear1", "Gear", [0.45, 0.32, 0.1], F, cog(0.42, BRASS)).by(&["door"]).can(&[Worn, Dirty]),
+        part("gear2", "Small gear", [0.42, -0.35, 0.1], F, cog(0.27, CORAL)).by(&["door"]).can(&[Worn]),
+        plug("wire", "Lamp plug", [-0.05, -0.6, 0.14], F, ([-0.85, -0.55, 0.1], [-0.3, 0.35, 0.2], RED)).by(&["door"]),
+        part("lens", "Lens", [1.5, 0.15, 0.0], RT, vec![
+            hoop(0.28, 0.2, 0.6, STEEL, O, X), hoop(0.33, 0.2, 0.14, BRASS, [0.25, 0.0, 0.0], X), rod(0.22, 0.05, SKY, [0.29, 0.0, 0.0], X).glass(0.6),
+        ]).can(&[Dirty]),
+        part("door", "Side door", [0.0, 0.0, 0.48], F, vec![
+            plate(2.24, 1.54, 0.08, 0.14, NAVY, O).cut(-0.6, 0.2, 0.5, 0.06).cut(-0.6, 0.06, 0.5, 0.06).cut(-0.6, -0.08, 0.5, 0.06),
+            plate(0.8, 0.26, 0.04, 0.05, CREAM, [0.5, 0.4, 0.05]),
+        ]).by(&["door1", "door2", "crank"]).can(&[Dirty, Cracked]),
+        part("crank", "Crank", [0.42, -0.35, 0.58], F, vec![
+            rod(0.07, 0.16, BRASS, O, Z), block(0.12, 0.46, 0.08, BRASS, [0.0, -0.18, 0.1]), rod(0.09, 0.26, RED, [0.0, -0.36, 0.24], Z),
+        ]).can(&[Worn]),
+        light,
+    ];
+    parts.extend(screws("door", 0.1, &[[-0.95, -0.6, 0.53], [0.95, -0.6, 0.53]], F));
+    Level {
+        id: "projector", name: "Film projector", view: (-28.0, -16.0), size: 2.15, parts,
+        faults: vec![("lamp", Worn), ("lens", Dirty), ("reel1", Cracked), ("gear2", Worn), ("wire", Loose)],
+        alive: vec![
+            ("beam", Show), ("reel1", Spin([0.0, 0.0, -2.0])), ("reel2", Spin([0.0, 0.0, -2.0])), ("crank", Spin([0.0, 0.0, -2.5])),
+            ("gear1", Spin([0.0, 0.0, 1.4])), ("gear2", Spin([0.0, 0.0, -2.2])),
+        ],
+        voice: Voice::Whirr,
+    }
+}

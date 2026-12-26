@@ -1,0 +1,1203 @@
+//! Screens, menus, settings and saving.
+
+use crate::audio::TRACKS;
+use crate::bench::{Bench, Cue, Note};
+use crate::canvas::{rect, Canvas, Face, Rect};
+use crate::faces;
+use crate::gfx::Gfx;
+use crate::lang::{Lang, LANGUAGES};
+use crate::levels;
+use crate::model::{Fault, Kind};
+use crate::repair::{random_faults, Action, Rng};
+use crate::story::{Who, CHAPTERS};
+use crate::theme::{self, THEMES};
+use glam::{vec2, Vec2};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+pub const PAPER: u32 = 0xFFF8EA;
+pub const INK: u32 = 0x3A2F3C;
+pub const SOFT: u32 = 0x85747C;
+const LINE: u32 = 0xEBDDC6;
+
+/// Name of the game on the title screen; the Android name is in `android/res/values/config.xml`.
+pub const TITLE: &str = "Vintik";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch { Down, Move, Up, Cancel }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Screen {
+    Title,
+    Talk { outro: bool, line: usize },
+    Work,
+    Shelf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mode { Story(usize), Free(usize) }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sheet { Pause, Win }
+
+/// State of the self update, reported by the platform.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Update { None, Loading(String, f32), Installing, Failed }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub music: f32,
+    pub sound: f32,
+    pub track: usize,
+    pub theme: usize,
+    pub lang: usize,
+    pub haptics: bool,
+}
+
+pub struct App {
+    gfx: Option<Gfx>,
+    canvas: Canvas,
+    bench: Bench,
+    screen: Screen,
+    mode: Mode,
+    sheet: Option<Sheet>,
+    sheet_k: f32,
+    /// The sheet to draw while it fades out.
+    closing: Sheet,
+    screen_k: f32,
+    /// Runs from 0 to 1 while a new bench replaces the old one behind a curtain.
+    curtain: Option<(f32, Option<(Mode, bool)>)>,
+    pub settings: Settings,
+    lang: Lang,
+    /// Next chapter of the story.
+    chapter: usize,
+    mended: HashSet<String>,
+    size: (i32, i32),
+    density: f32,
+    insets: [f32; 4],
+    touches: VecDeque<(Touch, i32, Vec2)>,
+    fingers: HashMap<i32, Vec2>,
+    on_bench: bool,
+    scroll: (f32, f32),
+    dragging: Option<(Vec2, bool)>,
+    rng: Rng,
+    time: f32,
+    pub cues: Vec<Cue>,
+    dirty: bool,
+    save: bool,
+    win_at: Option<f32>,
+    pub update: Update,
+    pub tier: u8,
+    slow: (f32, u32),
+    awake: f32,
+    slider: Option<u32>,
+}
+
+impl App {
+    /// `locale` is a language code such as "ru", `save` what `take_save` returned earlier.
+    pub fn new(locale: &str, save: &str, seed: u32) -> App {
+        let kv: HashMap<&str, &str> = save.lines().filter_map(|l| l.split_once('=')).collect();
+        let num = |k: &str, d: f32| kv.get(k).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(d);
+        let settings = Settings {
+            music: num("music", 0.7).clamp(0.0, 1.0),
+            sound: num("sound", 0.8).clamp(0.0, 1.0),
+            track: (num("track", 0.0) as usize).min(TRACKS.len() - 1),
+            theme: (num("theme", 0.0) as usize).min(THEMES.len() - 1),
+            lang: Lang::find(kv.get("lang").unwrap_or(&locale)),
+            haptics: num("haptics", 1.0) > 0.0,
+        };
+        let mended: HashSet<String> = kv.get("mended").map(|m| m.split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
+        App {
+            gfx: None, canvas: Canvas::new(), bench: title_bench(), screen: Screen::Title, mode: Mode::Free(0), sheet: None, sheet_k: 0.0, closing: Sheet::Pause, screen_k: 0.0,
+            curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended,
+            size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
+            rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
+            slow: (0.0, 0), awake: 1.0, slider: None,
+        }
+    }
+
+    fn saved(&self) -> String {
+        let s = &self.settings;
+        let mut mended: Vec<_> = self.mended.iter().map(String::as_str).collect();
+        mended.sort_unstable();
+        format!(
+            "music={}\nsound={}\ntrack={}\ntheme={}\nlang={}\nhaptics={}\nchapter={}\nmended={}\ntier={}\n",
+            s.music, s.sound, s.track, s.theme, LANGUAGES[s.lang].code, i32::from(s.haptics), self.chapter, mended.join(","), self.tier
+        )
+    }
+
+    /// Text to store when something worth keeping changed.
+    pub fn take_save(&mut self) -> Option<String> {
+        std::mem::take(&mut self.save).then(|| self.saved())
+    }
+
+    /// # Safety
+    /// A context with OpenGL ES 2.0 has to be current. Everything is created anew.
+    pub unsafe fn attach(&mut self, gl: glow::Context) -> Result<(), String> {
+        let mut gfx = Gfx::new(gl, self.tier)?;
+        let t = &THEMES[self.settings.theme];
+        gfx.paint_table(&theme::table(t));
+        self.bench.attach(&mut gfx, t);
+        self.canvas.forget_glyphs();
+        self.gfx = Some(gfx);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Size in pixels, pixels per point and covered borders (left, top, right, bottom) in pixels.
+    pub fn resize(&mut self, w: i32, h: i32, density: f32, insets: [f32; 4]) {
+        let short = w.min(h) as f32;
+        self.size = (w.max(1), h.max(1));
+        self.density = density.clamp(short / 560.0, short / 340.0);
+        self.insets = insets;
+        let s = self.density;
+        self.canvas.s = s;
+        self.canvas.size = vec2(w as f32, h as f32) / s;
+        let [l, t, r, b] = insets.map(|v| v / s);
+        self.canvas.safe = rect(l, t, w as f32 / s - l - r, h as f32 / s - t - b);
+        self.bench.resize(w as f32, h as f32, s);
+        self.dirty = true;
+    }
+
+    pub fn touch(&mut self, kind: Touch, id: i32, x: f32, y: f32) {
+        self.touches.push_back((kind, id, vec2(x, y)));
+        self.awake = 1.0;
+    }
+
+    /// The back button. Returns false when the app should close.
+    pub fn back(&mut self) -> bool {
+        self.dirty = true;
+        match (self.screen, self.sheet) {
+            (_, Some(Sheet::Pause)) => self.sheet = None,
+            (Screen::Title, _) => return false,
+            (Screen::Work, None) => self.sheet = Some(Sheet::Pause),
+            (Screen::Shelf, _) => self.go(Screen::Title),
+            _ => self.leave(),
+        }
+        true
+    }
+
+    pub fn paused(&self) -> bool {
+        self.sheet == Some(Sheet::Pause)
+    }
+
+    /// Called when the app goes to the background.
+    pub fn suspend(&mut self) {
+        self.bench.cancel();
+        self.fingers.clear();
+        self.touches.clear();
+        if self.screen == Screen::Work && self.sheet.is_none() && self.win_at.is_none() {
+            self.sheet = Some(Sheet::Pause);
+        }
+        self.dirty = true;
+    }
+
+    /// Resolution relative to the screen that suits the speed of the device.
+    pub fn render_scale(&self) -> f32 {
+        [0.62, 0.8, 1.0][self.tier as usize]
+    }
+
+    pub fn pixels(&self) -> Option<Vec<u8>> {
+        Some(self.gfx.as_ref()?.read(self.size.0, self.size.1))
+    }
+
+    pub fn calls(&self) -> u32 {
+        self.gfx.as_ref().map_or(0, |g| g.calls)
+    }
+
+    // --- navigation -------------------------------------------------------
+
+    fn go(&mut self, s: Screen) {
+        self.screen = s;
+        self.screen_k = 0.0;
+        self.sheet = None;
+        self.scroll.1 = 0.0;
+    }
+
+    fn leave(&mut self) {
+        self.sheet = None;
+        self.curtain = Some((0.0, None));
+    }
+
+    /// Opens an object behind the curtain.
+    pub fn start_story(&mut self, chapter: usize) {
+        self.curtain = Some((0.0, Some((Mode::Story(chapter.min(CHAPTERS.len() - 1)), true))));
+    }
+
+    pub fn start_free(&mut self, level: usize) {
+        self.curtain = Some((0.0, Some((Mode::Free(level), true))));
+    }
+
+    fn open(&mut self, to: Option<(Mode, bool)>) {
+        let mut bench = match to {
+            None => title_bench(),
+            Some((mode, _)) => {
+                let i = match mode {
+                    Mode::Story(c) => levels::index(CHAPTERS[c].level).expect("level of the chapter"),
+                    Mode::Free(i) => i,
+                };
+                let level = levels::ALL[i]();
+                let faults: Vec<(String, Fault)> = match mode {
+                    Mode::Story(_) => level.faults.iter().map(|f| (f.0.to_string(), f.1)).collect(),
+                    Mode::Free(_) => random_faults(&level, &mut self.rng),
+                };
+                let f: Vec<_> = faults.iter().map(|f| (f.0.as_str(), f.1)).collect();
+                let mut b = Bench::new(level, &f);
+                b.guide = mode == Mode::Story(0);
+                b
+            }
+        };
+        if let Some(gfx) = &mut self.gfx {
+            self.bench.release(gfx);
+            bench.attach(gfx, &THEMES[self.settings.theme]);
+        }
+        bench.resize(self.size.0 as f32, self.size.1 as f32, self.density);
+        self.bench = bench;
+        self.win_at = None;
+        match to {
+            None => self.go(Screen::Title),
+            Some((mode, _)) => {
+                self.mode = mode;
+                if let Mode::Story(_) = mode {
+                    self.bench.locked = true;
+                    self.go(Screen::Talk { outro: false, line: 0 });
+                } else {
+                    self.go(Screen::Work);
+                }
+            }
+        }
+    }
+
+    // --- one frame --------------------------------------------------------
+
+    /// Handles input, draws a picture if something changed and returns whether to go on.
+    pub fn frame(&mut self, dt: f32) -> bool {
+        let real = dt;
+        let dt = dt.clamp(0.0, 0.05);
+        self.time += dt;
+        self.input();
+        let frozen = self.sheet == Some(Sheet::Pause);
+        let mut busy = if frozen { false } else { self.bench.update(dt) };
+        busy |= self.animate(dt);
+        self.cues.append(&mut self.bench.cues);
+        if self.bench.alive.is_some() && self.screen == Screen::Work && self.win_at.is_none() {
+            self.win_at = Some(self.time + 3.4);
+        }
+        if self.win_at.is_some_and(|t| self.time > t) && self.screen == Screen::Work && self.sheet.is_none() && self.curtain.is_none() {
+            self.finished();
+        }
+        busy |= self.update != Update::None || self.scroll.1.abs() > 2.0;
+        self.awake = if busy || !self.fingers.is_empty() { 0.35 } else { self.awake - dt };
+        if self.dirty || self.awake > 0.0 || !self.touches.is_empty() {
+            self.dirty = false;
+            self.draw();
+            self.pace(real, busy);
+        }
+        self.awake > 0.0 || self.dirty
+    }
+
+    fn animate(&mut self, dt: f32) -> bool {
+        let step = |v: &mut f32, goal: f32, speed: f32| {
+            let old = *v;
+            *v = if goal > *v { (*v + dt * speed).min(goal) } else { (*v - dt * speed).max(goal) };
+            old != *v
+        };
+        let mut busy = step(&mut self.sheet_k, f32::from(self.sheet.is_some()), 5.0);
+        busy |= step(&mut self.screen_k, 1.0, 3.6);
+        if self.dragging.is_none() {
+            self.scroll.0 += self.scroll.1 * dt;
+            self.scroll.1 *= (-dt * 4.0).exp();
+        }
+        if let Some((k, to)) = self.curtain {
+            let next = k + dt * 2.6;
+            if k < 0.5 && next >= 0.5 {
+                self.open(to);
+            }
+            self.curtain = (next < 1.0).then_some((next, to));
+            busy = true;
+        }
+        busy
+    }
+
+    fn finished(&mut self) {
+        let id = self.bench.repair.level.id;
+        self.save |= self.mended.insert(id.to_string());
+        match self.mode {
+            Mode::Story(c) => {
+                if c == self.chapter {
+                    self.chapter += 1;
+                    self.save = true;
+                }
+                self.go(Screen::Talk { outro: true, line: 0 });
+            }
+            Mode::Free(_) => self.sheet = Some(Sheet::Win),
+        }
+    }
+
+    /// Lowers the quality on devices that are too slow.
+    fn pace(&mut self, dt: f32, busy: bool) {
+        if !busy || dt > 0.25 || self.curtain.is_some() || self.time < 3.0 {
+            self.slow = (0.0, 0);
+            return;
+        }
+        self.slow.0 += dt;
+        self.slow.1 += 1;
+        if self.slow.1 >= 100 {
+            if self.slow.0 / 100.0 > 0.0235 && self.tier > 0 {
+                self.tier -= 1;
+                self.save = true;
+                if let Some(g) = &mut self.gfx {
+                    g.set_tier(self.tier);
+                }
+            }
+            self.slow = (0.0, 0);
+        }
+    }
+
+    fn input(&mut self) {
+        while let Some((kind, id, px)) = self.touches.pop_front() {
+            let p = px / self.canvas.s;
+            // The bench only works while nothing lies on top of it.
+            let free = self.sheet.is_none() && self.curtain.is_none() && matches!(self.screen, Screen::Work | Screen::Title);
+            let ptr = &mut self.canvas.pointer;
+            match kind {
+                Touch::Down => {
+                    self.fingers.insert(id, px);
+                    if self.fingers.len() == 1 {
+                        (ptr.pos, ptr.down, ptr.pressed) = (p, true, true);
+                        self.dragging = Some((p, false));
+                        self.scroll.1 = 0.0;
+                        let over = self.over_interface(p);
+                        self.on_bench = free && !over;
+                        if self.on_bench {
+                            self.bench.down(px);
+                        }
+                        // Buttons get to see every press, even if the finger is up again before the next frame.
+                        break;
+                    }
+                }
+                Touch::Move => {
+                    let Some(f) = self.fingers.get_mut(&id) else { continue };
+                    if *f == px {
+                        continue;
+                    }
+                    *f = px;
+                    if self.fingers.len() == 1 {
+                        let step = p - ptr.pos;
+                        ptr.pos = p;
+                        if let Some((start, moving)) = &mut self.dragging {
+                            if *moving || start.distance(p) > 8.0 {
+                                *moving = true;
+                                self.scroll.0 -= step.y;
+                                self.scroll.1 = self.scroll.1 * 0.5 - step.y * 60.0 * 0.5;
+                                if self.screen == Screen::Shelf && self.sheet.is_none() {
+                                    self.canvas.let_go();
+                                }
+                            }
+                        }
+                        if self.on_bench {
+                            self.bench.moved(px);
+                        }
+                    } else if self.on_bench {
+                        let mut f = self.fingers.values();
+                        if let (Some(a), Some(b)) = (f.next(), f.next()) {
+                            self.bench.pinch(*a, *b);
+                        }
+                    }
+                }
+                Touch::Up | Touch::Cancel => {
+                    self.fingers.remove(&id);
+                    if self.fingers.is_empty() {
+                        ptr.down = false;
+                        ptr.released = kind == Touch::Up;
+                        self.dragging = None;
+                        self.slider = None;
+                        if self.on_bench {
+                            if kind == Touch::Up { self.bench.up() } else { self.bench.cancel() }
+                        }
+                        self.on_bench = false;
+                        break;
+                    }
+                    if self.on_bench {
+                        self.bench.cancel();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Areas of the bench screen that belong to buttons.
+    fn over_interface(&self, p: Vec2) -> bool {
+        let s = self.canvas.safe;
+        if self.screen == Screen::Title {
+            return title_buttons(&self.canvas).iter().any(|r| r.grow(6.0).contains(p));
+        }
+        p.y < s.y + 66.0 && (p.x < s.x + 70.0 || p.x > s.x + s.w - 126.0)
+    }
+
+    fn set_theme(&mut self, i: usize) {
+        self.settings.theme = i;
+        if let Some(g) = &mut self.gfx {
+            g.paint_table(&theme::table(&THEMES[i]));
+            self.bench.repaint(g, &THEMES[i]);
+        }
+        self.save = true;
+        self.dirty = true;
+    }
+
+    fn accent(&self) -> u32 {
+        THEMES[self.settings.theme].accent
+    }
+
+    // --- drawing ----------------------------------------------------------
+
+    fn draw(&mut self) {
+        let Some(mut gfx) = self.gfx.take() else { return };
+        if self.screen == Screen::Shelf {
+            // One picture per frame, so the shelf opens without a pause.
+            if let Some(i) = (0..levels::count()).find(|&i| !gfx.has_picture(i)) {
+                Bench::portrait(levels::ALL[i](), &mut gfx, &THEMES[0], i);
+                self.dirty = true;
+            }
+        }
+        self.bench.draw(&mut gfx, &THEMES[self.settings.theme]);
+        let mut c = std::mem::take(&mut self.canvas);
+        c.begin();
+        self.bench.draw_sparks(&mut c);
+        match self.screen {
+            Screen::Title => self.title(&mut c),
+            Screen::Talk { .. } if self.sheet_k > 0.0 => {}
+            Screen::Talk { outro, line } => self.talk(&mut c, outro, line),
+            Screen::Work => self.work(&mut c),
+            Screen::Shelf => self.shelf(&mut c, &gfx),
+        }
+        if self.sheet_k > 0.0 {
+            self.sheets(&mut c);
+        }
+        if self.update != Update::None {
+            self.updating(&mut c);
+        }
+        if let Some((k, _)) = self.curtain {
+            curtain(&mut c, k);
+        }
+        c.end(&mut gfx, self.size);
+        self.canvas = c;
+        self.gfx = Some(gfx);
+    }
+
+    fn button(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str, main: bool) -> bool {
+        let label = self.lang.t(label).to_string();
+        self.button_raw(c, id, r, &label, main)
+    }
+
+    fn button_raw(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str, main: bool) -> bool {
+        let (tap, held) = c.press(id, r);
+        let old = c.zoom;
+        if held {
+            c.zoom = (old.0 * 0.96, r.center());
+        }
+        let (back, ink) = if main { (self.accent(), 0xFFFFFF) } else { (PAPER, INK) };
+        c.shadow(r, r.h * 0.5, 9.0, 0.22);
+        c.rrect(r, r.h * 0.5, back, 1.0);
+        let size = c.fit(Face::Bold, 17.0, r.w - 28.0, label);
+        c.text(Face::Bold, size, r.center().x, r.center().y + size * 0.35, 0.5, label, ink, 1.0);
+        c.zoom = old;
+        if tap {
+            self.cues.push(Cue::Tap);
+        }
+        tap
+    }
+
+    fn icon(&mut self, c: &mut Canvas, id: u32, at: Vec2, icon: Icon) -> bool {
+        let r = rect(at.x - 23.0, at.y - 23.0, 46.0, 46.0);
+        let (tap, held) = c.press(id, r.grow(4.0));
+        let old = c.zoom;
+        if held {
+            c.zoom = (0.92, at);
+        }
+        c.shadow(r, 23.0, 8.0, 0.22);
+        c.circle(at, 23.0, PAPER, 1.0);
+        icon.draw(c, at, INK);
+        c.zoom = old;
+        if tap {
+            self.cues.push(Cue::Tap);
+        }
+        tap
+    }
+
+    fn title(&mut self, c: &mut Canvas) {
+        let s = c.safe;
+        let tall = c.size.y > c.size.x;
+        let k = ease(self.screen_k);
+        c.alpha = k;
+        let (x, align, top, width) = if tall { (s.x + s.w * 0.5, 0.5, s.y + 34.0, s.w - 48.0) } else { (s.x + 36.0, 0.0, s.y + s.h * 0.16, s.w * 0.34) };
+        let words = c.wrap(Face::Heading, 64.0, width.min(330.0), self.lang.t(TITLE));
+        let size = words.iter().map(|w| c.fit(Face::Heading, 64.0, width, w)).fold(64.0, f32::min);
+        let ink = if THEMES[self.settings.theme].name == "Night lamp" || THEMES[self.settings.theme].name == "Sunset" { PAPER } else { INK };
+        for (i, w) in words.iter().enumerate() {
+            c.text(Face::Heading, size, x, top + size + i as f32 * size * 1.02 - (1.0 - k) * 14.0, align, w, ink, 1.0);
+        }
+        let [story, shop, cog] = title_buttons(c);
+        let label = if self.chapter >= CHAPTERS.len() {
+            self.lang.t("Read the story again").to_string()
+        } else if self.chapter == 0 {
+            self.lang.t("Start the story").to_string()
+        } else {
+            self.lang.with("Chapter {}", &(self.chapter + 1).to_string())
+        };
+        if self.button_raw(c, 1, story, &label, true) {
+            self.start_story(if self.chapter >= CHAPTERS.len() { 0 } else { self.chapter });
+        }
+        if self.button(c, 2, shop, "Workshop", false) {
+            self.go(Screen::Shelf);
+            self.scroll = (0.0, 0.0);
+        }
+        if self.icon(c, 3, cog.center(), Icon::Settings) {
+            self.sheet = Some(Sheet::Pause);
+        }
+    }
+
+    fn talk(&mut self, c: &mut Canvas, outro: bool, line: usize) {
+        let Mode::Story(ch) = self.mode else { return };
+        let chapter = &CHAPTERS[ch];
+        let lines = if outro { chapter.outro } else { chapter.intro };
+        let (who, text) = lines[line.min(lines.len() - 1)];
+        let s = c.safe;
+        let k = ease(self.screen_k);
+        // On a phone held sideways the words stand beside the object, not over it.
+        let beside = s.w > s.h * 1.3 && s.h < 520.0;
+        let w = if beside { (s.w * 0.5 - 122.0).clamp(250.0, 420.0) } else { (s.w - 24.0).min(620.0) };
+        let left = if beside { s.x + 12.0 } else { s.x + (s.w - w) * 0.5 };
+        if line == 0 && !outro {
+            c.alpha = k;
+            let head = self.lang.with("Chapter {}", &(ch + 1).to_string());
+            let title = self.lang.t(chapter.title);
+            // Beside the skip button, or below it when the title needs the whole width.
+            let (narrow, full) = (s.w - 190.0, s.w - 76.0);
+            let below = !beside && c.width(Face::Heading, 24.0, title) > narrow;
+            let size = c.fit(Face::Heading, 32.0, if beside { w - 52.0 } else if below { full } else { narrow }, title);
+            let card = c.width(Face::Heading, size, title).max(110.0) + 52.0;
+            let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, s.y + if below { 72.0 } else { 18.0 }, card, 78.0);
+            c.shadow(r, 20.0, 12.0, 0.2);
+            c.rrect(r, 20.0, PAPER, 1.0);
+            c.text(Face::Body, 13.0, r.center().x, r.y + 25.0, 0.5, &head, SOFT, 1.0);
+            c.text(Face::Heading, size, r.center().x, r.y + 57.0, 0.5, title, INK, 1.0);
+        }
+        c.alpha = 1.0;
+        let text = self.lang.t(text);
+        let side = 92.0;
+        let body = c.wrap(Face::Body, 17.0, w - side - 34.0, text).len() as f32 * 17.0 * 1.36;
+        let h = (body + 74.0).max(132.0);
+        let rise = if line == 0 { (1.0 - k) * 60.0 } else { 0.0 };
+        let r = rect(left, s.y + s.h - h - 14.0 + rise, w, h);
+        c.shadow(r, 26.0, 16.0, 0.28);
+        c.rrect(r, 26.0, PAPER, 1.0);
+        let pop = if line == 0 { 1.0 } else { 1.0 + 0.05 * (1.0 - k) };
+        faces::draw(c, who, vec2(r.x + 14.0 + side * 0.5, r.y + r.h * 0.5), side * 0.5 * pop, self.accent(), self.time);
+        c.text(Face::Bold, 14.0, r.x + side + 26.0, r.y + 30.0, 0.0, self.lang.t(who.name()), self.accent(), 1.0);
+        c.alpha = 0.25 + 0.75 * k;
+        c.paragraph(Face::Body, 17.0, rect(r.x + side + 26.0, r.y + 36.0, w - side - 34.0, 0.0), 0.0, text, INK, 1.0);
+        c.alpha = 1.0;
+        for i in 0..lines.len() {
+            c.circle(vec2(r.x + r.w - 20.0 - (lines.len() - 1 - i) as f32 * 11.0, r.y + r.h - 16.0), if i == line { 3.6 } else { 2.6 }, if i == line { self.accent() } else { LINE }, 1.0);
+        }
+        let skip = vec2(s.x + s.w - 34.0, s.y + 38.0);
+        let skipped = self.icon(c, 10, skip, Icon::Skip);
+        if skipped || (c.press(11, rect(0.0, 0.0, c.size.x, c.size.y)).0 && self.screen_k > 0.4) {
+            if !skipped {
+                self.cues.push(Cue::Tap);
+            }
+            if line + 1 < lines.len() && !skipped {
+                self.screen = Screen::Talk { outro, line: line + 1 };
+                self.screen_k = 0.35;
+            } else if outro {
+                self.sheet = Some(Sheet::Win);
+            } else {
+                self.bench.locked = false;
+                self.go(Screen::Work);
+            }
+        }
+    }
+
+    fn work(&mut self, c: &mut Canvas) {
+        let s = c.safe;
+        let k = ease(self.screen_k);
+        c.alpha = k;
+        if self.sheet.is_none() && self.bench.alive.is_none() {
+            if self.icon(c, 20, vec2(s.x + 36.0, s.y + 36.0), Icon::Pause) {
+                self.sheet = Some(Sheet::Pause);
+            }
+            if self.icon(c, 21, vec2(s.x + s.w - 36.0, s.y + 36.0), Icon::Hint) {
+                self.bench.ask_hint();
+            }
+            if self.icon(c, 22, vec2(s.x + s.w - 90.0, s.y + 36.0), Icon::Flip) {
+                self.bench.flip();
+            }
+        }
+        let name = self.lang.t(self.bench.repair.level.name);
+        let mid = (s.x + 70.0 + s.x + s.w - 120.0) * 0.5;
+        let room = (s.w - 210.0).min(260.0);
+        let ink = if matches!(THEMES[self.settings.theme].name, "Night lamp" | "Sunset") { PAPER } else { INK };
+        let size = c.fit(Face::Heading, 19.0, room, name);
+        c.text(Face::Heading, size, mid, s.y + 33.0, 0.5, name, ink, 1.0);
+        let bar = rect(mid - 52.0, s.y + 43.0, 104.0, 6.0);
+        c.rrect(bar, 3.0, ink, 0.22);
+        c.rrect(rect(bar.x, bar.y, (bar.w * self.bench.repair.progress()).max(6.0), 6.0), 3.0, self.accent(), 1.0);
+
+        if let Some((note, left)) = self.bench.note {
+            let text = match note {
+                Note::Held(p) => self.lang.with("Still held by: {}", p),
+                Note::Inside(p) => self.lang.with("Not yet, first take care of: {}", p),
+                Note::Broken => self.lang.t("This one is broken for good. Take the new one").to_string(),
+                Note::NoPlace => self.lang.t("It does not fit there").to_string(),
+            };
+            bubble(c, &text, s.y + 74.0, (left * 4.0).min((2.6 - left) * 8.0).clamp(0.0, 1.0));
+        } else if let Some(h) = self.bench.hint {
+            let text = self.hint_text(h);
+            bubble(c, &text, s.y + 74.0, (self.bench.hint_time * 4.0).min(1.0));
+            self.finger(c);
+        }
+    }
+
+    fn hint_text(&self, a: Action) -> String {
+        let r = &self.bench.repair;
+        let l = &self.lang;
+        if self.bench.hint_is_behind() && !self.bench.is_busy_turning() {
+            return l.t("Drag beside the object to turn it around").to_string();
+        }
+        match a {
+            Action::Rub(i) if self.bench.item_fault(i) == Some(Fault::Cracked) => l.t("Trace the crack to fill it with golden glue").into(),
+            Action::Rub(_) => l.t("Rub the dirt away with your finger").into(),
+            Action::Remove(s) => match r.part(s).kind {
+                Kind::Screw => l.t("Hold your finger on the screw to undo it").into(),
+                _ if r.slots[s].item.is_some_and(|i| r.items[i].worn) => l.with("Broken: {}. Pull it out", r.part(s).name),
+                _ => l.with("Pull this out: {}", r.part(s).name),
+            },
+            Action::Install(_, s) => match r.part(s).kind {
+                Kind::Screw => l.t("Put the screw back into its hole").into(),
+                Kind::Plug => l.t("Plug the cable back in").into(),
+                _ => l.with("Drag it into place: {}", r.part(s).name),
+            },
+            Action::Tighten(_) => l.t("Hold the screw to tighten it").into(),
+            Action::Finish => l.t("Everything is in place. Tap it to try it out!").into(),
+        }
+    }
+
+    /// Shows the gesture: a finger that presses, pulls or rubs.
+    fn finger(&self, c: &mut Canvas) {
+        let t = self.bench.hint_time;
+        if t < 0.35 || self.bench.is_busy_turning() || c.pointer.down {
+            return;
+        }
+        let Some((mut a, mut b)) = self.bench.hint_points().map(|(a, b)| (a / c.s, b / c.s)) else { return };
+        if self.bench.hint_is_behind() {
+            a = vec2(c.size.x * 0.25, c.size.y * 0.55);
+            b = vec2(c.size.x * 0.75, c.size.y * 0.55);
+        }
+        let cycle = (t * 0.62).fract();
+        let hold = a == b;
+        let k = if hold { 0.0 } else { ease(((cycle - 0.2) / 0.55).clamp(0.0, 1.0)) };
+        let show = (cycle * 9.0).min((1.0 - cycle) * 9.0).min(1.0);
+        let p = a.lerp(b, k);
+        if hold {
+            c.arc(p, 25.0, -1.57, -1.57 + 6.28 * ((cycle - 0.15) / 0.7).clamp(0.02, 1.0), 4.0, self.accent(), show);
+        } else {
+            c.line(a, p, 4.0, PAPER, show * 0.6);
+        }
+        let press: f32 = if (0.12..0.86).contains(&cycle) { 0.9 } else { 1.0 };
+        hand(c, p, press, show);
+    }
+
+    fn shelf(&mut self, c: &mut Canvas, gfx: &Gfx) {
+        let s = c.safe;
+        let k = ease(self.screen_k);
+        c.alpha = k;
+        c.rrect(rect(-4.0, -4.0, c.size.x + 8.0, c.size.y + 8.0), 0.0, 0xF7EAD3, 1.0);
+        let n = levels::count();
+        let columns = f32::max(((s.w - 20.0) / 172.0).floor(), 2.0);
+        let gap = 14.0;
+        let w = ((s.w - 32.0 + gap) / columns - gap).min(220.0);
+        let h = w * 1.12;
+        let left = s.x + (s.w - (w + gap) * columns + gap) * 0.5;
+        let top = s.y + 150.0;
+        let rows = (n as f32 / columns).ceil();
+        let max = (top + rows * (h + gap) + 20.0 - s.y - s.h).max(0.0);
+        if self.dragging.is_none() || !self.dragging.unwrap().1 {
+            self.scroll.0 = self.scroll.0.clamp(0.0, max);
+        } else {
+            self.scroll.0 = self.scroll.0.clamp(-50.0, max + 50.0);
+        }
+        let y0 = -self.scroll.0;
+        c.text(Face::Heading, 34.0, s.x + 78.0, s.y + 48.0 + y0, 0.0, self.lang.t("Workshop"), INK, 1.0);
+        let count = format!("{} {} / {}", self.lang.t("Mended:"), self.mended.len(), n);
+        c.text(Face::Body, 15.0, s.x + 79.0, s.y + 72.0 + y0, 0.0, &count, SOFT, 1.0);
+        let surprise = rect(s.x + 16.0, s.y + 92.0 + y0, (s.w - 32.0).min(360.0), 46.0);
+        if self.button(c, 40, surprise, "Surprise me", true) {
+            let last = if let Mode::Free(i) = self.mode { i } else { n };
+            let mut i = self.rng.below(n);
+            if i == last {
+                i = (i + 1) % n;
+            }
+            self.start_free(i);
+        }
+        for i in 0..n {
+            let (col, row) = ((i as f32 % columns), (i as f32 / columns).floor());
+            let r = rect(left + col * (w + gap), top + row * (h + gap) + y0, w, h);
+            if r.y > c.size.y || r.y + r.h < 0.0 {
+                continue;
+            }
+            let (tap, held) = c.press(100 + i as u32, r);
+            if held {
+                c.zoom = (0.97, r.center());
+            }
+            let level = levels::ALL[i]();
+            c.shadow(r, 22.0, 8.0, 0.14);
+            c.rrect(r, 22.0, PAPER, 1.0);
+            let back = [0xBFE0D3, 0xF6D3B4, 0xD9CDE8, 0xF6E2A6, 0xC4DDEB, 0xF3C5BC][i % 6];
+            c.rrect(rect(r.x + 8.0, r.y + 8.0, w - 16.0, h - 50.0), 16.0, back, 1.0);
+            if gfx.has_picture(i) {
+                let d = (h - 40.0).min(w + 6.0);
+                c.picture(i, rect(r.x + (w - d) * 0.5, r.y + 8.0 + (h - 50.0 - d) * 0.5, d, d));
+            }
+            let name = self.lang.t(level.name);
+            let done = self.mended.contains(level.id);
+            let size = c.fit(Face::Bold, 15.0, w - if done { 52.0 } else { 26.0 }, name);
+            c.text(Face::Bold, size, r.x + 15.0, r.y + h - 17.0, 0.0, name, INK, 1.0);
+            if done {
+                let p = vec2(r.x + w - 23.0, r.y + h - 22.0);
+                c.circle(p, 10.0, 0x5C9A62, 1.0);
+                c.line(p + vec2(-4.0, 0.5), p + vec2(-1.0, 3.5), 2.2, 0xFFFFFF, 1.0);
+                c.line(p + vec2(-1.0, 3.5), p + vec2(4.5, -3.0), 2.2, 0xFFFFFF, 1.0);
+            }
+            c.zoom = (1.0, Vec2::ZERO);
+            if tap {
+                self.cues.push(Cue::Tap);
+                self.start_free(i);
+            }
+        }
+        if self.icon(c, 41, vec2(s.x + 38.0, s.y + 44.0 + y0), Icon::Back) {
+            self.go(Screen::Title);
+        }
+    }
+
+    fn sheets(&mut self, c: &mut Canvas) {
+        let k = ease(self.sheet_k);
+        let sheet = *self.sheet.as_ref().unwrap_or(&self.closing);
+        self.closing = sheet;
+        c.alpha = k;
+        c.rrect(rect(-4.0, -4.0, c.size.x + 8.0, c.size.y + 8.0), 0.0, 0x2B1D2E, if sheet == Sheet::Win { 0.18 } else { 0.45 });
+        c.shift = vec2(0.0, (1.0 - k) * 40.0);
+        match sheet {
+            Sheet::Win => self.win(c),
+            Sheet::Pause => self.pause(c),
+        }
+        c.shift = Vec2::ZERO;
+        c.alpha = 1.0;
+        // Nothing below reacts while a sheet is open.
+        if self.sheet.is_some() {
+            c.press(99, rect(0.0, 0.0, c.size.x, c.size.y));
+        }
+    }
+
+    fn win(&mut self, c: &mut Canvas) {
+        let s = c.safe;
+        let story = matches!(self.mode, Mode::Story(_));
+        let beside = s.w > s.h * 1.3 && s.h < 520.0;
+        let w = if beside { (s.w * 0.5 - 122.0).clamp(250.0, 420.0) } else { (s.w - 32.0).min(400.0) };
+        let h = 196.0;
+        let r = rect(if beside { s.x + 14.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - h - 18.0, w, h);
+        c.shadow(r, 28.0, 18.0, 0.3);
+        c.rrect(r, 28.0, PAPER, 1.0);
+        let over = matches!(self.mode, Mode::Story(i) if i + 1 >= CHAPTERS.len());
+        let title = self.lang.t(if over { "The end, for now" } else { "Good as new!" });
+        let size = c.fit(Face::Heading, 28.0, w - 40.0, title);
+        c.text(Face::Heading, size, r.center().x, r.y + 44.0, 0.5, title, INK, 1.0);
+        let main = rect(r.x + 20.0, r.y + 66.0, w - 40.0, 50.0);
+        let second = rect(r.x + 20.0, r.y + 126.0, w - 40.0, 50.0);
+        let closing = self.sheet.is_none();
+        let first = match self.mode {
+            Mode::Story(_) if over => "Workshop",
+            Mode::Story(_) => "Next chapter",
+            Mode::Free(_) => "Repair something else",
+        };
+        if self.button(c, 50, main, first, true) && !closing {
+            match self.mode {
+                Mode::Story(i) if !over => self.start_story(i + 1),
+                Mode::Story(_) => self.go(Screen::Shelf),
+                Mode::Free(_) => self.go(Screen::Shelf),
+            }
+            self.sheet = None;
+        }
+        if self.button(c, 51, second, if story { "To the title screen" } else { "Again, with other faults" }, false) && !closing {
+            match self.mode {
+                Mode::Story(_) => self.leave(),
+                Mode::Free(i) => self.start_free(i),
+            }
+            self.sheet = None;
+        }
+    }
+
+    fn pause(&mut self, c: &mut Canvas) {
+        let s = c.safe;
+        let playing = self.screen == Screen::Work;
+        let wide = s.w > 700.0;
+        let w = if wide { 680.0 } else { (s.w - 24.0).min(400.0) };
+        let half = if wide { (w - 60.0) * 0.5 } else { w - 40.0 };
+        let left: f32 = if playing { 262.0 } else { 146.0 };
+        let right = 278.0;
+        let h = if wide { left.max(right) + 44.0 } else { left + right };
+        // Small screens get a smaller sheet instead of a scrolling one.
+        let fit = ((s.h - 12.0) / h).min(1.0);
+        let r = rect(s.x + (s.w - w) * 0.5, s.y + (s.h - h) * 0.5, w, h);
+        let old = c.zoom;
+        let pointer = c.pointer.pos;
+        c.zoom = (fit, r.center());
+        c.pointer.pos = (pointer - r.center() - c.shift) / fit + r.center() + c.shift;
+        c.shadow(r, 28.0, 20.0, 0.35);
+        c.rrect(r, 28.0, PAPER, 1.0);
+
+        let x = r.x + 20.0;
+        let mut y = r.y + 20.0;
+        c.text(Face::Heading, 28.0, x + 2.0, y + 26.0, 0.0, self.lang.t(if playing { "Tea break" } else { "Settings" }), INK, 1.0);
+        y += 46.0;
+        if self.button(c, 60, rect(x, y, half, 48.0), if playing { "Carry on" } else { "Done" }, true) {
+            self.sheet = None;
+        }
+        y += 58.0;
+        if playing {
+            if self.button(c, 61, rect(x, y, half, 46.0), "Start over", false) {
+                self.sheet = None;
+                self.curtain = Some((0.0, Some((self.mode, false))));
+            }
+            y += 56.0;
+            if self.button(c, 62, rect(x, y, half, 46.0), "To the title screen", false) {
+                self.leave();
+            }
+            y += 56.0;
+        }
+        let (x, mut y) = if wide { (x + half + 20.0, r.y + 24.0) } else { (x, y + 4.0) };
+        let label = |c: &mut Canvas, y: f32, t: &str| c.text(Face::Bold, 14.0, x + 2.0, y + 13.0, 0.0, t, SOFT, 1.0);
+
+        label(c, y, self.lang.t("Mood"));
+        c.text(Face::Body, 14.0, x + half - 2.0, y + 13.0, 1.0, self.lang.t(THEMES[self.settings.theme].name), INK, 1.0);
+        y += 24.0;
+        let step = half / THEMES.len() as f32;
+        for (i, t) in THEMES.iter().enumerate() {
+            let p = vec2(x + step * (i as f32 + 0.5), y + 20.0);
+            let (tap, held) = c.press(70 + i as u32, rect(p.x - step * 0.5, y - 4.0, step, 48.0));
+            let on = i == self.settings.theme;
+            if on {
+                c.circle(p, 22.0, self.accent(), 1.0);
+                c.circle(p, 19.5, PAPER, 1.0);
+            }
+            let size = if held { 15.0 } else { 17.0 };
+            t.swatch(c, p, size);
+            if tap && !on {
+                self.set_theme(i);
+                self.cues.push(Cue::Tap);
+            }
+        }
+        y += 54.0;
+        label(c, y, self.lang.t("Music"));
+        y += 22.0;
+        let step = half / TRACKS.len() as f32;
+        for (i, t) in TRACKS.iter().enumerate() {
+            let b = rect(x + step * i as f32 + 3.0, y, step - 6.0, 34.0);
+            let (tap, _) = c.press(80 + i as u32, b.grow(3.0));
+            let on = i == self.settings.track;
+            c.rrect(b, 17.0, if on { self.accent() } else { LINE }, 1.0);
+            let name = self.lang.t(t.name);
+            let size = c.fit(Face::Bold, 13.5, b.w - 12.0, name);
+            c.text(Face::Bold, size, b.center().x, b.center().y + size * 0.35, 0.5, name, if on { 0xFFFFFF } else { INK }, 1.0);
+            if tap && !on {
+                self.settings.track = i;
+                self.save = true;
+                self.cues.push(Cue::Tap);
+            }
+        }
+        y += 46.0;
+        let (m, sfx) = (self.settings.music, self.settings.sound);
+        self.settings.music = self.slide(c, 90, rect(x, y, half, 36.0), "Music volume", m);
+        y += 42.0;
+        self.settings.sound = self.slide(c, 91, rect(x, y, half, 36.0), "Sound volume", sfx);
+        y += 50.0;
+        let hw = (half - 8.0) * 0.5;
+        let lang = LANGUAGES[self.settings.lang].name;
+        if self.chip(c, 92, rect(x, y, hw, 38.0), lang) {
+            self.settings.lang = (self.settings.lang + 1) % LANGUAGES.len();
+            self.lang = Lang::new(self.settings.lang);
+            self.save = true;
+        }
+        let buzz = self.lang.t(if self.settings.haptics { "Vibration: on" } else { "Vibration: off" }).to_string();
+        if self.chip(c, 93, rect(x + hw + 8.0, y, hw, 38.0), &buzz) {
+            self.settings.haptics = !self.settings.haptics;
+            self.save = true;
+        }
+        c.zoom = old;
+        c.pointer.pos = pointer;
+    }
+
+    fn chip(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str) -> bool {
+        let (tap, held) = c.press(id, r);
+        c.rrect(r, r.h * 0.5, if held { 0xDECBAE } else { LINE }, 1.0);
+        let size = c.fit(Face::Bold, 13.5, r.w - 16.0, label);
+        c.text(Face::Bold, size, r.center().x, r.center().y + size * 0.35, 0.5, label, INK, 1.0);
+        if tap {
+            self.cues.push(Cue::Tap);
+        }
+        tap
+    }
+
+    fn slide(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str, value: f32) -> f32 {
+        let text = self.lang.t(label);
+        c.text(Face::Body, 14.0, r.x + 2.0, r.y + 23.0, 0.0, text, INK, 1.0);
+        let track = rect(r.x + r.w * 0.48, r.y + 15.0, r.w * 0.52 - 10.0, 6.0);
+        c.press(id, r);
+        if c.pointer.pressed && c.holds(id) {
+            self.slider = Some(id);
+        }
+        let mut v = value;
+        if self.slider == Some(id) && c.pointer.down {
+            v = ((c.pointer.pos.x - track.x) / track.w).clamp(0.0, 1.0);
+            self.save = true;
+        }
+        c.rrect(track, 3.0, LINE, 1.0);
+        c.rrect(rect(track.x, track.y, (track.w * v).max(6.0), 6.0), 3.0, self.accent(), 1.0);
+        let p = vec2(track.x + track.w * v, track.center().y);
+        c.circle(p, 11.0, self.accent(), 1.0);
+        c.circle(p, 6.0, PAPER, 1.0);
+        v
+    }
+
+    /// A big screw that turns in while the new version loads.
+    fn updating(&mut self, c: &mut Canvas) {
+        let (text, p) = match &self.update {
+            Update::None => return,
+            Update::Loading(v, p) => (format!("{} {v}: {:.0}%", self.lang.t("New version"), p * 100.0), *p),
+            Update::Installing => (self.lang.t("Installing the new version").to_string(), 1.0),
+            Update::Failed => (self.lang.t("The update did not work, next time then").to_string(), 1.0),
+        };
+        let s = c.safe;
+        let w = (s.w - 32.0).min(360.0);
+        let r = rect(s.x + (s.w - w) * 0.5, s.y + s.h - 84.0, w, 66.0);
+        c.shadow(r, 24.0, 12.0, 0.28);
+        c.rrect(r, 24.0, PAPER, 1.0);
+        let m = vec2(r.x + 36.0, r.y + 33.0);
+        c.circle(m, 21.0, 0xA9B8BD, 1.0);
+        c.circle(m, 17.0, 0xD5DCDA, 1.0);
+        for a in [0.0, std::f32::consts::FRAC_PI_2] {
+            let d = Vec2::from_angle(p * 12.0 + self.time * 1.5 + a) * 10.0;
+            c.line(m - d, m + d, 4.5, INK, 1.0);
+        }
+        let size = c.fit(Face::Bold, 15.0, w - 88.0, &text);
+        c.text(Face::Bold, size, r.x + 68.0, r.y + 29.0, 0.0, &text, INK, 1.0);
+        let bar = rect(r.x + 68.0, r.y + 41.0, w - 92.0, 6.0);
+        c.rrect(bar, 3.0, LINE, 1.0);
+        c.rrect(rect(bar.x, bar.y, (bar.w * p).max(6.0), 6.0), 3.0, self.accent(), 1.0);
+    }
+
+    // --- for tests and screenshots ----------------------------------------
+
+    /// Plays one hinted step at once. Returns false when the object is finished.
+    /// Fills the screen with a picture of an object, for the icon of the app.
+    pub fn draw_icon(&mut self, level: crate::model::Level, back: u32) {
+        let Some(mut gfx) = self.gfx.take() else { return };
+        gfx.picture_size = 2048;
+        self.bench.draw(&mut gfx, &THEMES[0]);
+        Bench::portrait(level, &mut gfx, &THEMES[0], usize::MAX);
+        let mut c = std::mem::take(&mut self.canvas);
+        c.begin();
+        let (x, y) = (c.size.x, c.size.y);
+        c.rrect(rect(-4.0, -4.0, x + 8.0, y + 8.0), 0.0, back, 1.0);
+        c.picture(usize::MAX, rect(0.0, 0.0, x, y));
+        c.end(&mut gfx, self.size);
+        self.canvas = c;
+        self.gfx = Some(gfx);
+    }
+
+    pub fn auto_step(&mut self) -> bool {
+        let r = &mut self.bench.repair;
+        match r.next() {
+            Action::Rub(i) => r.items[i].spots.iter_mut().for_each(|s| *s = 1.0),
+            Action::Remove(s) => { r.remove(s); }
+            Action::Install(i, s) => r.install(i, s).expect("hinted install"),
+            Action::Tighten(s) => r.slots[s].tight = 1.0,
+            Action::Finish => return false,
+        }
+        self.dirty = true;
+        true
+    }
+
+    /// Opens an object at once with the faults it has in the story.
+    pub fn start_level_with_story_faults(&mut self, level: usize) {
+        let id = levels::ALL[level]().id;
+        let chapter = CHAPTERS.iter().position(|c| c.level == id).unwrap_or(0);
+        self.curtain = None;
+        self.open(Some((Mode::Story(chapter), true)));
+        self.bench.guide = false;
+    }
+
+    pub fn dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    pub fn bench(&mut self) -> &mut Bench {
+        &mut self.bench
+    }
+
+    pub fn open_shelf(&mut self) {
+        self.go(Screen::Shelf);
+    }
+
+    pub fn open_menu(&mut self) {
+        self.sheet = Some(Sheet::Pause);
+    }
+
+    /// Goes straight to the bench, without the conversation.
+    pub fn skip_talk(&mut self) {
+        self.bench.locked = false;
+        self.go(Screen::Work);
+    }
+
+    pub fn use_theme(&mut self, i: usize) {
+        self.set_theme(i.min(THEMES.len() - 1));
+    }
+}
+
+fn title_bench() -> Bench {
+    let mut b = Bench::new(levels::ALL[levels::index("tram").expect("tram")](), &[]);
+    b.show_off();
+    b
+}
+
+fn title_buttons(c: &Canvas) -> [Rect; 3] {
+    let s = c.safe;
+    if c.size.y > c.size.x {
+        let w = (s.w - 48.0).min(340.0);
+        let (x, y) = (s.x + (s.w - w) * 0.5, s.y + s.h - 150.0);
+        [rect(x, y, w, 56.0), rect(x, y + 68.0, w - 60.0, 52.0), rect(x + w - 50.0, y + 70.0, 48.0, 48.0)]
+    } else {
+        let w = (s.w * 0.28).min(280.0);
+        let (x, y) = (s.x + 36.0, s.y + s.h - 152.0);
+        [rect(x, y, w, 56.0), rect(x, y + 68.0, w - 60.0, 52.0), rect(x + w - 50.0, y + 70.0, 48.0, 48.0)]
+    }
+}
+
+fn ease(k: f32) -> f32 {
+    1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
+}
+
+/// A round shutter closes and opens again between two screens.
+fn curtain(c: &mut Canvas, k: f32) {
+    let open = (k * 2.0 - 1.0).abs();
+    let far = c.size.length() * 0.55;
+    let r = far * (1.0 - (1.0 - open).powi(2)) * 1.05;
+    let m = c.size * 0.5;
+    c.alpha = 1.0;
+    c.shift = Vec2::ZERO;
+    let n = 40;
+    for i in 0..n {
+        let [a, b] = [i, i + 1].map(|i| Vec2::from_angle(i as f32 / n as f32 * std::f32::consts::TAU));
+        let out = far * 1.3;
+        c.poly(&[m + a * r, m + a * out, m + b * out, m + b * r], INK, 1.0);
+    }
+}
+
+fn bubble(c: &mut Canvas, text: &str, y: f32, a: f32) {
+    let s = c.safe;
+    let lines = c.wrap(Face::Bold, 15.0, (s.w - 72.0).min(420.0), text);
+    let w = lines.iter().map(|l| c.width(Face::Bold, 15.0, l)).fold(0.0, f32::max) + 36.0;
+    let h = lines.len() as f32 * 21.0 + 18.0;
+    let r = rect(s.x + (s.w - w) * 0.5, y - (1.0 - a) * 8.0, w, h);
+    let old = c.alpha;
+    c.alpha *= a;
+    c.shadow(r, 18.0, 10.0, 0.25);
+    c.rrect(r, 18.0, PAPER, 1.0);
+    for (i, l) in lines.iter().enumerate() {
+        c.text(Face::Bold, 15.0, r.center().x, r.y + 24.0 + i as f32 * 21.0, 0.5, l, INK, 1.0);
+    }
+    c.alpha = old;
+}
+
+/// A pointing hand whose finger tip is at `p`.
+fn hand(c: &mut Canvas, p: Vec2, k: f32, a: f32) {
+    let old = c.zoom;
+    c.zoom = (k, p);
+    let at = |x: f32, y: f32| p + vec2(x, y);
+    for (grow, col) in [(5.0, INK), (0.0, PAPER)] {
+        c.line(at(2.0, 6.0), at(8.0, 30.0), 11.0 + grow, col, a);
+        c.line(at(14.0, 24.0), at(16.0, 34.0), 10.0 + grow, col, a);
+        c.line(at(22.0, 25.0), at(24.0, 36.0), 10.0 + grow, col, a);
+        c.line(at(-1.0, 33.0), at(6.0, 42.0), 9.0 + grow, col, a);
+        c.oval(at(15.0, 41.0), vec2(13.0, 12.0) + grow * 0.5, 0.2, col, a);
+    }
+    c.zoom = old;
+}
+
+#[derive(Clone, Copy)]
+enum Icon { Pause, Hint, Flip, Settings, Back, Skip }
+
+impl Icon {
+    fn draw(self, c: &mut Canvas, p: Vec2, col: u32) {
+        let at = |x: f32, y: f32| p + vec2(x, y);
+        let w = 3.2;
+        match self {
+            Icon::Pause => {
+                c.line(at(-4.5, -6.5), at(-4.5, 6.5), 4.4, col, 1.0);
+                c.line(at(4.5, -6.5), at(4.5, 6.5), 4.4, col, 1.0);
+            }
+            Icon::Hint => {
+                c.arc(at(0.0, -3.0), 7.5, 2.36, 7.07, w, col, 1.0);
+                c.line(at(-3.4, 6.0), at(3.4, 6.0), w, col, 1.0);
+                c.line(at(-1.8, 10.5), at(1.8, 10.5), w, col, 1.0);
+            }
+            Icon::Flip => {
+                c.arc(p, 8.5, -2.6, 0.2, w, col, 1.0);
+                c.arc(p, 8.5, 0.55, 3.35, w, col, 1.0);
+                c.line(at(8.6, 1.6), at(4.6, -1.8), w, col, 1.0);
+                c.line(at(8.6, 1.6), at(12.0, -2.6), w, col, 1.0);
+                c.line(at(-8.6, -1.6), at(-4.6, 1.8), w, col, 1.0);
+                c.line(at(-8.6, -1.6), at(-12.0, 2.6), w, col, 1.0);
+            }
+            Icon::Settings => {
+                for (y, x) in [(-6.5, 4.0), (0.0, -4.0), (6.5, 2.0)] {
+                    c.line(at(-9.0, y), at(9.0, y), 2.8, col, 1.0);
+                    c.circle(at(x, y), 4.2, col, 1.0);
+                    c.circle(at(x, y), 1.8, PAPER, 1.0);
+                }
+            }
+            Icon::Back => {
+                c.line(at(3.5, -8.0), at(-4.5, 0.0), 3.6, col, 1.0);
+                c.line(at(-4.5, 0.0), at(3.5, 8.0), 3.6, col, 1.0);
+            }
+            Icon::Skip => {
+                for x in [-5.0, 3.0] {
+                    c.line(at(x - 2.5, -6.5), at(x + 3.5, 0.0), w, col, 1.0);
+                    c.line(at(x + 3.5, 0.0), at(x - 2.5, 6.5), w, col, 1.0);
+                }
+            }
+        }
+    }
+}
+
+impl crate::theme::Theme {
+    fn swatch(&self, c: &mut Canvas, p: Vec2, r: f32) {
+        c.circle(p, r, self.table_color(), 1.0);
+        c.circle(p, r * 0.55, self.mat, 1.0);
+        c.circle(p + vec2(r * 0.42, -r * 0.42), r * 0.24, self.sun_color, 1.0);
+    }
+}
+
+/// Every text of the interface, so that tests can look for missing translations.
+pub const TEXTS: &[&str] = &[
+    "Read the story again", "Start the story", "Chapter {}", "Workshop", "Still held by: {}", "Not yet, first take care of: {}",
+    "This one is broken for good. Take the new one", "It does not fit there", "Drag beside the object to turn it around",
+    "Trace the crack to fill it with golden glue", "Rub the dirt away with your finger", "Hold your finger on the screw to undo it",
+    "Broken: {}. Pull it out", "Pull this out: {}", "Put the screw back into its hole", "Plug the cable back in", "Drag it into place: {}",
+    "Hold the screw to tighten it", "Everything is in place. Tap it to try it out!", "Mended:", "Surprise me", "The end, for now", "Good as new!",
+    TITLE, "Next chapter", "Repair something else", "To the title screen", "Again, with other faults", "Tea break", "Settings", "Carry on", "Done", "Start over",
+    "Mood", "Music", "Music volume", "Sound volume", "Vibration: on", "Vibration: off", "New version", "Installing the new version",
+    "The update did not work, next time then",
+];
+
+/// People who have a portrait.
+pub const PEOPLE: &[Who] = &[Who::You, Who::Otto, Who::Varga, Who::Mira, Who::Leon, Who::Sam];

@@ -1,0 +1,228 @@
+//! Desktop shell for development.
+//!
+//! ```text
+//! repair-desktop                      interactive window (without sound)
+//! repair-desktop --shot out.png ...   renders one picture and quits
+//!   --size 1080x2340 --lang ru --theme 0..4 --frames 60 --density 2.6
+//!   --level clock      opens an object in free mode, --chapter 0 one of the story
+//!   --steps 5          solves that many steps first, --turn yaw,pitch in degrees
+//!   --screen title|talk|work|shelf|pause|win
+//! repair-desktop --shot out.png --size 1024x1024 --icon cup    draws an icon
+//! repair-desktop --wav out.wav        writes a minute of music, --track 0..2
+//! ```
+
+use glutin::config::ConfigTemplateBuilder;
+use glutin::context::{ContextApi, ContextAttributesBuilder, NotCurrentGlContext, PossiblyCurrentContext, Version};
+use glutin::display::{GetGlDisplay, GlDisplay};
+use glutin::surface::{GlSurface, Surface, SwapInterval, WindowSurface};
+use glutin_winit::{DisplayBuilder, GlWindow};
+use repair_core::app::{App, Touch};
+use repair_core::{audio, levels};
+use std::num::NonZeroU32;
+use std::time::Instant;
+use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::raw_window_handle::HasWindowHandle;
+use winit::window::{Window, WindowId};
+
+mod icons;
+
+const DT: f32 = 1.0 / 60.0;
+
+struct Gl {
+    window: Window,
+    surface: Surface<WindowSurface>,
+    context: PossiblyCurrentContext,
+}
+
+struct Shell {
+    app: App,
+    gl: Option<Gl>,
+    args: Vec<String>,
+    last: Instant,
+    cursor: (f32, f32),
+}
+
+impl Shell {
+    fn arg(&self, name: &str) -> Option<&str> {
+        let i = self.args.iter().position(|a| a == name)?;
+        self.args.get(i + 1).map(String::as_str)
+    }
+
+    fn num<T: std::str::FromStr>(&self, name: &str, default: T) -> T {
+        self.arg(name).and_then(|v| v.parse().ok()).unwrap_or(default)
+    }
+
+    fn run(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.app.frame(DT);
+        }
+    }
+
+    fn prepare(&mut self) {
+        let screen = self.arg("--screen").unwrap_or("work").to_owned();
+        if let Some(l) = self.arg("--level") {
+            let i = levels::index(l).expect("unknown level");
+            self.app.start_free(i);
+            self.run(60);
+        } else if let Some(c) = self.arg("--chapter").and_then(|c| c.parse().ok()) {
+            self.app.start_story(c);
+            self.run(60);
+            if screen != "talk" {
+                self.app.skip_talk();
+            }
+        }
+        for _ in 0..self.num("--steps", 0) {
+            self.app.auto_step();
+        }
+        if let Some((y, p)) = self.arg("--turn").and_then(|v| v.split_once(',')) {
+            let (y, p): (f32, f32) = (y.parse().unwrap(), p.parse().unwrap());
+            self.app.bench().set_view(y.to_radians(), p.to_radians());
+        }
+        match screen.as_str() {
+            "shelf" => self.app.open_shelf(),
+            "pause" => self.app.open_menu(),
+            "win" => {
+                let size = self.gl.as_ref().unwrap().window.inner_size();
+                let (x, y) = (size.width as f32 * 0.5, size.height as f32 * 0.42);
+                self.run(120);
+                // One tap tries the object out, the others skip the talk.
+                for _ in 0..8 {
+                    self.app.touch(Touch::Down, 0, x, y);
+                    self.run(3);
+                    self.app.touch(Touch::Up, 0, x, y);
+                    self.run(140);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn shot(&mut self, path: &str) {
+        self.app.dirty();
+        self.app.frame(0.0);
+        if let Some(name) = self.arg("--icon") {
+            let (level, back) = icons::icon(name);
+            let back = self.arg("--back").and_then(|b| u32::from_str_radix(b, 16).ok()).unwrap_or(back);
+            self.app.draw_icon(level, back);
+        }
+        let s = self.gl.as_ref().unwrap().window.inner_size();
+        let px = self.app.pixels().expect("picture");
+        let row = s.width as usize * 4;
+        let flipped: Vec<u8> = px.chunks(row).rev().flat_map(|r| r.chunks(4).flat_map(|p| [p[0], p[1], p[2], 255])).collect();
+        let mut e = png::Encoder::new(std::fs::File::create(path).unwrap(), s.width, s.height);
+        e.set_color(png::ColorType::Rgba);
+        e.write_header().unwrap().write_image_data(&flipped).unwrap();
+    }
+}
+
+impl ApplicationHandler for Shell {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        let shot = self.arg("--shot").map(str::to_owned);
+        let hidden = shot.is_some();
+        let size = self.arg("--size").and_then(|s| s.split_once('x')).map_or((540, 1100), |(w, h)| (w.parse().expect("width"), h.parse().expect("height")));
+        let attributes = Window::default_attributes().with_title("Vintik").with_visible(!hidden).with_inner_size(PhysicalSize::new(size.0, size.1));
+        let template = ConfigTemplateBuilder::new().with_depth_size(24).with_multisampling(4);
+        let (window, config) = DisplayBuilder::new()
+            .with_window_attributes(Some(attributes))
+            .build(el, template, |mut c| c.next().expect("OpenGL config"))
+            .expect("window");
+        let window = window.unwrap();
+        let handle = window.window_handle().unwrap().as_raw();
+        let display = config.display();
+        let ctx = ContextAttributesBuilder::new().with_context_api(ContextApi::Gles(Some(Version::new(2, 0)))).build(Some(handle));
+        let surface = unsafe { display.create_window_surface(&config, &window.build_surface_attributes(Default::default()).unwrap()).expect("surface") };
+        let context = unsafe { display.create_context(&config, &ctx).expect("OpenGL ES context") }.make_current(&surface).unwrap();
+        let _ = surface.set_swap_interval(&context, if hidden { SwapInterval::DontWait } else { SwapInterval::Wait(NonZeroU32::MIN) });
+        let gl = unsafe { repair_core::glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) };
+        unsafe { self.app.attach(gl).unwrap_or_else(|e| panic!("{e}")) };
+        let s = window.inner_size();
+        self.app.resize(s.width as i32, s.height as i32, self.num("--density", if hidden { 2.0 } else { 1.4 }), [0.0; 4]);
+        self.app.use_theme(self.num("--theme", 0));
+        self.gl = Some(Gl { window, surface, context });
+        if let Some(path) = shot {
+            self.prepare();
+            let start = Instant::now();
+            let n = self.num("--frames", 60);
+            self.run(n);
+            println!("{:.2} ms per frame, {} draw calls", start.elapsed().as_secs_f32() * 1000.0 / n.max(1) as f32, self.app.calls());
+            self.shot(&path);
+            el.exit();
+        } else {
+            self.prepare();
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        let Some(gl) = &self.gl else { return };
+        match e {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                if let (Some(w), Some(h)) = (NonZeroU32::new(s.width), NonZeroU32::new(s.height)) {
+                    gl.surface.resize(&gl.context, w, h);
+                    self.app.resize(s.width as i32, s.height as i32, 1.4, [0.0; 4]);
+                }
+            }
+            WindowEvent::CursorMoved { position: p, .. } => {
+                self.cursor = (p.x as f32, p.y as f32);
+                self.app.touch(Touch::Move, 0, self.cursor.0, self.cursor.1);
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                let kind = if state == ElementState::Pressed { Touch::Down } else { Touch::Up };
+                self.app.touch(kind, 0, self.cursor.0, self.cursor.1);
+            }
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key: PhysicalKey::Code(k), state: ElementState::Pressed, .. }, .. } => match k {
+                KeyCode::Escape => {
+                    if !self.app.back() {
+                        el.exit();
+                    }
+                }
+                KeyCode::KeyN => {
+                    self.app.auto_step();
+                }
+                _ => {}
+            },
+            WindowEvent::RedrawRequested => {
+                let dt = self.last.elapsed().as_secs_f32();
+                self.last = Instant::now();
+                self.app.frame(dt);
+                self.app.cues.clear();
+                let _ = gl.surface.swap_buffers(&gl.context);
+                gl.window.request_redraw();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn wav(path: &str, track: usize) {
+    let mut a = audio::Audio::new(44100);
+    a.set(0.8, 0.8, track, false);
+    let mut out = vec![0i16; 44100 * 2 * 60];
+    out.chunks_mut(2048).for_each(|c| a.fill(c));
+    let bytes = (out.len() * 2) as u32;
+    let mut f = Vec::from(*b"RIFF");
+    f.extend((36 + bytes).to_le_bytes());
+    f.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    f.extend(44100u32.to_le_bytes());
+    f.extend((44100u32 * 4).to_le_bytes());
+    f.extend(b"\x04\0\x10\0data");
+    f.extend(bytes.to_le_bytes());
+    f.extend(out.iter().flat_map(|s| s.to_le_bytes()));
+    std::fs::write(path, f).unwrap();
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let get = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
+    if let Some(path) = get("--wav") {
+        return wav(&path, get("--track").and_then(|t| t.parse().ok()).unwrap_or(0));
+    }
+    let lang = get("--lang").unwrap_or("en".into());
+    let save = get("--save").map(|s| s.replace(';', "\n")).unwrap_or_default();
+    let mut shell = Shell { app: App::new(&lang, &save, 12345), gl: None, args, last: Instant::now(), cursor: (0.0, 0.0) };
+    EventLoop::new().unwrap().run_app(&mut shell).unwrap();
+}

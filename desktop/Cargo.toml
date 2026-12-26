@@ -1,0 +1,13 @@
+[package]
+name = "repair-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Development shell: a window for trying things out and screenshots"
+
+[dependencies]
+repair-core = { path = "../core" }
+winit = "0.30"
+glutin = "0.32"
+glutin-winit = "0.5"
+png = "0.17"
