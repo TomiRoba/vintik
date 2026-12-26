@@ -5,7 +5,7 @@ use crate::kit::{BRASS, CORAL, CREAM, DARK, GREEN, MUSTARD, NAVY, PLUM, RED, ROS
 use crate::lang::Lang;
 use glam::{vec2, Vec2};
 use std::collections::BTreeSet;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 pub struct Secret {
     /// The object, and the part that covers the thing.
@@ -163,7 +163,7 @@ impl Card {
 
         // The thing itself is there from the start: it rises and grows.
         let k = fly * fly * (3.0 - 2.0 * fly);
-        let p = self.from.lerp(goal, k) + vec2((fly * 9.0).sin() * 9.0, -46.0 * (fly * std::f32::consts::PI).sin()) * (1.0 - open);
+        let p = self.from.lerp(goal, k) + vec2((fly * 9.0).sin() * 9.0, -46.0 * (fly * PI).sin()) * (1.0 - open);
         c.alpha = (fly * 6.0).min(1.0) * gone;
         let size = half * (0.16 + 0.84 * k);
         for i in 0..10 {
@@ -269,7 +269,7 @@ fn picture(c: &mut Canvas, which: usize, m: Vec2, r: f32) {
             // Handwriting: small waves.
             let n = ((b - a) * 14.0) as usize;
             for i in 0..n {
-                let p = |i: usize| on(turn, a + (b - a) * i as f32 / n as f32, y + if i % 2 == 0 { 0.022 } else { -0.022 });
+                let p = |i: usize| on(turn, a + (b - a) * i as f32 / n as f32, y + if i.is_multiple_of(2) { 0.022 } else { -0.022 });
                 c.line(p(i), p(i + 1), r * 0.028, col, 1.0);
             }
         }
@@ -344,7 +344,7 @@ fn picture(c: &mut Canvas, which: usize, m: Vec2, r: f32) {
         // Code
         5 => {
             sheet(c, -0.1, 0.0, 0.0, 1.4, 1.0, 0xFFF1B8);
-            for (i, a) in [-1.57f32, -1.57, 3.14, 0.0].into_iter().enumerate() {
+            for (i, a) in [-PI * 0.5, -PI * 0.5, PI, 0.0].into_iter().enumerate() {
                 let p = on(-0.1, -0.48 + i as f32 * 0.32, -0.2);
                 if i == 3 {
                     c.circle(p, r * 0.12, CORAL, 1.0);

@@ -185,8 +185,8 @@ pub fn dress(px: &mut [u8], s: Season, dark: bool) {
     };
     // Left and right of the middle, where the work is. Nothing big lies among the parts in front.
     let place = |i: usize, low: f32| {
-        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
-        let far = if i % 3 == 0 { 2.3 + 5.5 * chance(i, 31) } else { 1.35 + 1.1 * chance(i, 32) };
+        let side = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+        let far = if i.is_multiple_of(3) { 2.3 + 5.5 * chance(i, 31) } else { 1.35 + 1.1 * chance(i, 32) };
         vec2(side * far, -7.0 + (7.0 + low) * (i as f32 * 0.618 + 0.1 * chance(i, 33)).fract())
     };
     match s.time {

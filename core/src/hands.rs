@@ -187,7 +187,7 @@ fn patch(out: &mut Vec<Vertex>, s: &[Spot], done: &[f32]) {
         for (size, lift, color, sides) in [(0.74, 0.008, 0x8A6552, 17), (0.56, 0.014, INK, 13)] {
             let at = |i: usize| {
                 let a = i as f32 / sides as f32 * TAU;
-                let r = size * (0.86 + 0.15 * (a * 3.0 + 1.0).sin() + if i % 2 == 0 { 0.1 } else { -0.06 });
+                let r = size * (0.86 + 0.15 * (a * 3.0 + 1.0).sin() + if i.is_multiple_of(2) { 0.1 } else { -0.06 });
                 c + (x * a.cos() + y * a.sin()) * r + n * lift
             };
             for i in 0..sides {

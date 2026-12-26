@@ -25,6 +25,9 @@ pub const TEXTS: &[&str] = &[
 
 // --- coins and things -----------------------------------------------------
 
+/// The meshes of one thing.
+type Pieces = Vec<(MeshId, Pass)>;
+
 /// Something to buy with coins of the game.
 pub struct Ware {
     pub id: &'static str,
@@ -190,7 +193,7 @@ const LOOK: Vec3 = vec3(0.0, 0.28, 0.96);
 
 /// A moving part of an object.
 struct Limb {
-    mesh: Vec<(MeshId, Pass)>,
+    mesh: Pieces,
     at: Vec3,
     turn: Quat,
     moves: Vec<Alive>,
@@ -200,7 +203,7 @@ struct Limb {
 
 /// An object on the shelf.
 struct Thing {
-    still: Vec<(MeshId, Pass)>,
+    still: Pieces,
     limbs: Vec<Limb>,
     /// Where light comes out towards the eye.
     front: Option<Vec3>,
@@ -224,14 +227,14 @@ pub struct Room {
     things: Vec<Option<Thing>>,
     /// Chalk outlines of what is still missing.
     gaps: Vec<Option<MeshId>>,
-    house: Vec<(MeshId, Pass)>,
+    house: Pieces,
     /// The first ones of them throw no shadow.
     wall: usize,
     halo: Option<MeshId>,
     /// Snow or leaves behind the window.
     fall: Option<(Time, MeshId)>,
     shape: (usize, i32, usize),
-    wares: Vec<(&'static str, Vec<(MeshId, Pass)>, f32)>,
+    wares: Vec<(&'static str, Pieces, f32)>,
     time: f32,
     pub shop: bool,
     shop_k: f32,
@@ -689,8 +692,7 @@ impl Room {
         self.time += dt;
         self.things.iter_mut().flatten().for_each(|t| t.update(dt));
         self.wares.iter_mut().for_each(|w| w.2 += dt);
-        let step = |v: f32, on: bool| (v + dt * if on { 5.0 } else { -5.0 }).clamp(0.0, 1.0);
-        self.shop_k = step(self.shop_k, self.shop);
+        self.shop_k = (self.shop_k + dt * if self.shop { 5.0 } else { -5.0 }).clamp(0.0, 1.0);
         self.poor.1 = (self.poor.1 - dt * 2.0).max(0.0);
         self.coins += (coins as f32 - self.coins) * (1.0 - (-dt * 7.0).exp());
         self.notes.iter_mut().for_each(|n| {
