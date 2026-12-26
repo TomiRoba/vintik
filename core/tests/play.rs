@@ -206,3 +206,59 @@ fn the_logo_gives_way_to_the_title() {
     assert!(!app.back(), "the title comes by itself");
     assert!(app.settings.dark, "the dark theme is remembered");
 }
+
+#[test]
+fn every_object_gives_its_secret_once() {
+    std::thread::scope(|s| {
+        for i in 0..levels::count() {
+            s.spawn(move || {
+                let id = levels::ALL[i]().id;
+                let density = 2.75;
+                let mut p = Player { app: App::new("en", "", 1), density };
+                p.app.resize(1080, 2340, density, [0.0; 4]);
+                p.app.start_level_with_story_faults(i);
+                p.app.skip_talk();
+                p.wait(90);
+                let mut steps = 0;
+                while !p.app.reading() {
+                    assert!(p.app.auto_step(), "{id}: nothing was found");
+                    p.wait(70);
+                    steps += 1;
+                }
+                assert!(steps > 1, "{id}: found too early");
+                // It is kept at once, even if the game is closed now.
+                let save = p.app.take_save().expect("save");
+                assert_eq!(saved(&save, "finds"), id);
+                // One touch puts the card away and moves nothing.
+                p.wait(120);
+                let before = p.app.bench().repair.next();
+                p.gesture((540.0, 1170.0), (540.0, 1500.0), 0);
+                assert!(!p.app.reading(), "{id}: the card stays");
+                assert_eq!(p.app.bench().repair.next(), before, "{id}");
+                p.repair().unwrap_or_else(|e| panic!("{id}: {e}"));
+                assert!(!p.app.reading(), "{id}: found twice");
+                // A repair of an object without its secret.
+                let mut p = Player { app: App::new("en", &save, 1), density };
+                p.app.resize(1080, 2340, density, [0.0; 4]);
+                p.app.start_level_with_story_faults(i);
+                p.app.skip_talk();
+                p.wait(90);
+                while p.app.auto_step() {
+                    p.wait(4);
+                    assert!(!p.app.reading(), "{id}: found again");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_painted_object_keeps_its_look() {
+    let id = levels::ALL[0]().id;
+    let look = format!("looks={id}:3b4d78:4\nmended={id}\n");
+    let mut p = Player { app: App::new("en", &look, 1), density: 2.75 };
+    p.app.resize(1080, 2340, 2.75, [0.0; 4]);
+    p.app.start_look(0);
+    p.wait(30);
+    assert_eq!(repair_core::paint::original(&p.app.bench().repair.level), 0x3B4D78);
+}

@@ -91,6 +91,8 @@ pub enum Form {
     Torus { r: f32, t: f32 },
     Gear { r: f32, teeth: usize, d: f32 },
     Tube { points: Vec<V3>, t: f32 },
+    /// Counter clockwise outline, cut from a sheet of this thickness.
+    Outline { points: Vec<[f32; 2]>, d: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
