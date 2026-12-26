@@ -408,6 +408,10 @@ impl App {
         }
         bench.resize(self.size.0 as f32, self.size.1 as f32, self.density);
         self.bench = bench;
+        if self.screen == Screen::Intro {
+            // Or the table of the logo would stay.
+            self.screen = Screen::Title;
+        }
         self.paint();
         self.win_at = None;
         match to {
@@ -438,7 +442,8 @@ impl App {
         self.input();
         let frozen = self.sheet == Some(Sheet::Pause);
         let mut busy = if frozen { false } else { self.bench.update(dt) };
-        busy |= self.animate(dt);
+        // The logo takes equally long on slow devices.
+        busy |= self.animate(dt) | self.play_logo(real.clamp(0.0, 0.25));
         self.cues.append(&mut self.bench.cues);
         if self.bench.alive.is_some() && self.screen == Screen::Work && self.win_at.is_none() {
             self.win_at = Some(self.time + 1.5);
@@ -473,26 +478,6 @@ impl App {
             self.scroll.0 += self.scroll.1 * dt;
             self.scroll.1 *= (-dt * 4.0).exp();
         }
-        if self.screen == Screen::Intro {
-            let (old, now) = (self.intro, self.intro + dt);
-            self.intro = now;
-            let passed = |t: f32| old < t && now >= t;
-            if passed(LOGO_LANDS) {
-                self.cues.push(Cue::Drop);
-            }
-            for i in 1..6 {
-                if passed(LOGO_LANDS + (LOGO_DONE - LOGO_LANDS) * i as f32 / 6.0) {
-                    self.cues.push(Cue::Ratchet(i as f32 / 6.0));
-                }
-            }
-            if passed(LOGO_DONE - 0.08) {
-                self.cues.push(Cue::ScrewIn);
-            }
-            if now > 2.7 && self.curtain.is_none() {
-                self.curtain = Some((0.0, None));
-            }
-            busy = true;
-        }
         if let Some((k, to)) = self.curtain {
             let next = k + dt * 2.6;
             if k < 0.5 && next >= 0.5 {
@@ -502,6 +487,30 @@ impl App {
             busy = true;
         }
         busy
+    }
+
+    fn play_logo(&mut self, dt: f32) -> bool {
+        if self.screen != Screen::Intro {
+            return false;
+        }
+        let (old, now) = (self.intro, self.intro + dt);
+        self.intro = now;
+        let passed = |t: f32| old < t && now >= t;
+        if passed(LOGO_LANDS) {
+            self.cues.push(Cue::Drop);
+        }
+        for i in 1..6 {
+            if passed(LOGO_LANDS + (LOGO_DONE - LOGO_LANDS) * i as f32 / 6.0) {
+                self.cues.push(Cue::Ratchet(i as f32 / 6.0));
+            }
+        }
+        if passed(LOGO_DONE - 0.08) {
+            self.cues.push(Cue::ScrewIn);
+        }
+        if now > 2.7 && self.curtain.is_none() {
+            self.curtain = Some((0.0, None));
+        }
+        true
     }
 
     fn finished(&mut self) {

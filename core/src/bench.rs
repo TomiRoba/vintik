@@ -1705,7 +1705,7 @@ impl Cloth {
 /// Raises every point of the napkin to the highest place of a mesh under it.
 fn rasterise(mesh: &Mesh, m: &Mat4, high: &mut [f32]) {
     let step = 2.0 * CLOTH / (NODES - 1) as f32;
-    for t in mesh.solid.chunks_exact(3).chain(mesh.lit.chunks_exact(3)).chain(mesh.glass.chunks_exact(3)) {
+    for t in mesh.solid.chunks(3).chain(mesh.lit.chunks(3)).chain(mesh.glass.chunks(3)) {
         let [a, b, c] = [0, 1, 2].map(|i| m.transform_point3(t[i].pos.into()));
         let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
         // Whatever towers above it is beside the napkin, not under it.

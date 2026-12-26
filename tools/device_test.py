@@ -142,7 +142,7 @@ def play(d, _):
     """The game is a single surface: it is played by position, in dp from the edges."""
     k = d.density
     d.start()
-    time.sleep(8)
+    time.sleep(10)
     d.shot("1-title")
     blank = (d.out / "1-title.png").stat().st_size
     if blank < 60_000:
@@ -172,7 +172,7 @@ def play(d, _):
     d.shot("6-returned")
     shell(f"am force-stop {APP}")
     d.start()
-    time.sleep(6)
+    time.sleep(9)
     d.shot("7-restarted")
     if not shell(f"pidof {APP} || ps | grep {APP}"):
         sys.exit("The game is not running")
@@ -201,7 +201,7 @@ def update(d, new):
         d.check()
         sys.exit("The app did not update itself")
     d.start()
-    time.sleep(6)
+    time.sleep(9)
     d.shot("10-updated")
     # The settings have a button that looks for updates.
     k = d.density
