@@ -313,6 +313,27 @@ Front lens = Передняя линза
 # secrets
 
 # room
+My room = Моя комната
+Cosy things = Уютные вещи
+For the room = В комнату
+For the table = На стол
+In use = На месте
+Put away = Убрано
+Coins for the repair: {} = Монеты за ремонт: {}
+Mend something, and it will stand here = Почините что-нибудь, и оно встанет сюда
+Floor lamp = Торшер
+Soft rug = Мягкий ковёр
+Rubber plant = Фикус
+Painting = Картина
+Garland = Гирлянда
+Curtains = Занавески
+Armchair = Кресло
+Teapot = Чайник
+Stool = Табурет
+Dotted mug = Кружка в горошек
+Striped mug = Кружка в полоску
+Sea tools = Морской набор
+Berry tools = Ягодный набор
 
 # cat
 

@@ -169,6 +169,8 @@ pub struct Bench {
     pub idle_turn: bool,
     tall: bool,
     pub locked: bool,
+    /// Colours of the tools and the mug. Set it before `attach`.
+    pub style: rack::Style,
     cam: Camera,
     dist: f32,
     /// Where every part lies once it is out, and its size there.
@@ -268,7 +270,7 @@ impl Bench {
         let homes = vec![(CENTER, 1.0); repair.level.parts.len()];
         Bench {
             repair, looks, views, tools: None, grab: Grab::None, pointer: Vec2::ZERO, second: None, yaw, pitch, aim: (pitch, yaw), spin: Vec2::ZERO, zoom: 1.0,
-            idle_turn: false, tall: true, locked: false,
+            idle_turn: false, tall: true, locked: false, style: rack::Style::default(),
             cam: Camera { vp: Mat4::IDENTITY, inv: Mat4::IDENTITY, eye: Vec3::Y, w: 1.0, h: 1.0 },
             dist: 10.0, homes, rack, dish: rest, mug: None, carton: None, jolt: 0.0, cloth: Cloth::default(), tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
             cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None,
@@ -282,6 +284,7 @@ impl Bench {
         }
         use kit::*;
         let m = |gfx: &mut Gfx, s: Vec<crate::model::Shape>| upload(gfx, &Mesh::build(&s));
+        let dressed = |mut s: Vec<crate::model::Shape>| { rack::dress(&mut s, self.style.tools); s };
         // Wide screens see a little more than the picture, whose border goes on there.
         let n = REACH * 1.6;
         let v = |x: f32, z: f32| Vertex { pos: [x, 0.0, z], nrm: [0, 127, 0, 0], col: [255; 4], uv: [x / REACH * 0.5 + 0.5, z / REACH * 0.5 + 0.5] };
@@ -299,9 +302,9 @@ impl Bench {
             .map(|(x, y): (f32, f32)| Vertex { pos: [x, y, 0.0], nrm: [0, 0, 127, 0], col: [255; 4], uv: [x * 0.3, y * 0.3] })
             .to_vec();
         self.tools = Some(Tools {
-            rack: self.rack.iter().map(|t| m(gfx, rack::tool(t.kind).0)).collect(),
-            dish: m(gfx, rack::dish()),
-            mug: m(gfx, rack::mug()),
+            rack: self.rack.iter().map(|t| m(gfx, dressed(rack::tool(t.kind).0))).collect(),
+            dish: m(gfx, dressed(rack::dish())),
+            mug: m(gfx, rack::mug_of(self.style.mug)),
             carton: m(gfx, rack::carton()),
             napkin: gfx.add(&self.cloth.mesh()),
             tape: m(gfx, rack::tape()),
@@ -386,6 +389,11 @@ impl Bench {
             self.carton = scrap.then(|| Pose { pos: at(vec2(strip.mid.x + side * 0.92, -0.62), 0.0), rot: Quat::from_rotation_y(-0.12), scale: k });
             start = vec2(strip.mid.x - (n - 1.0) * 0.22 * k * u.x, 0.08);
             self.mug = None;
+        }
+        if self.mug.is_none() && self.style.mug > 0 {
+            // Its place is taken, but a mug from the shop wants to be seen: it stands behind the object.
+            let (n, k) = if tall { (vec2(0.88, 0.6), 0.6) } else { (vec2(-0.74, 0.68), 0.75) };
+            self.mug = Some(Pose { pos: at(n, 0.0), rot: Quat::from_rotation_y(0.5), scale: k * self.dist * 0.11 });
         }
         for (i, t) in self.rack.iter_mut().enumerate() {
             let length = rack::tool(t.kind).1;
