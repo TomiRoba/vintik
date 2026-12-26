@@ -18,7 +18,7 @@ Vintik is Russian for a little screw.
 - Real tools that go back to their place, and a dish for the screws.
 - Every object has its own table and light. Three quiet tunes, English and Russian.
 - Works offline. No ads, nothing to pay for, no tracking.
-- Android 5.0 or newer. The package is about 3 MB.
+- Android 5.0 or newer. The package is about 5 MB.
 
 ## How it is made
 
