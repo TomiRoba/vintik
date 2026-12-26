@@ -1,5 +1,7 @@
 //! What a level is made of. Plain data without any graphics.
 
+use crate::theme::Surface;
+
 pub type V3 = [f32; 3];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +14,64 @@ pub enum Fault {
     Cracked,
     /// Put the cable back in.
     Loose,
+    /// Give it a few drops of oil.
+    Dry,
+    /// Solder the broken joints.
+    Joint,
+    /// Wind the loose tape back up.
+    Slack,
+}
+
+impl Fault {
+    /// Number of places to work on.
+    pub fn spots(self) -> usize {
+        match self {
+            Fault::Worn | Fault::Loose => 0,
+            Fault::Cracked => 6,
+            Fault::Dirty => 5,
+            Fault::Dry => 3,
+            Fault::Joint => 4,
+            Fault::Slack => 1,
+        }
+    }
+
+    /// Seconds to hold the tool on each place; the others are rubbed or traced.
+    pub fn hold(self) -> Option<f32> {
+        match self {
+            Fault::Dry => Some(0.7),
+            Fault::Joint => Some(1.0),
+            Fault::Slack => Some(3.4),
+            _ => None,
+        }
+    }
+
+    pub fn tool(self) -> Option<Tool> {
+        match self {
+            Fault::Worn | Fault::Loose => None,
+            Fault::Cracked => Some(Tool::Glue),
+            Fault::Dirty => Some(Tool::Napkin),
+            Fault::Dry => Some(Tool::Oil),
+            Fault::Joint => Some(Tool::Iron),
+            Fault::Slack => Some(Tool::Pencil),
+        }
+    }
+}
+
+/// What lies beside the object and is taken up when it is needed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool { Driver, Glue, Napkin, Oil, Iron, Pencil }
+
+impl Tool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Driver => "Screwdriver",
+            Tool::Glue => "Golden glue",
+            Tool::Napkin => "Napkin",
+            Tool::Oil => "Oil can",
+            Tool::Iron => "Soldering iron",
+            Tool::Pencil => "Pencil",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,11 +158,16 @@ pub enum Alive {
     Show,
 }
 
+/// Stands for the whole object in `Level::alive`.
+pub const WHOLE: &str = "*";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Voice { Click, Tick, Bell, Song, Shutter, Arcade, Radio, MusicBox, Ring, Whirr, Chime }
 
 #[derive(Clone, Debug)]
 pub struct Level {
+    /// The table it lies on and the mood of the light, an index of `THEMES`.
+    pub place: (Surface, usize),
     pub id: &'static str,
     pub name: &'static str,
     /// Starting pitch and yaw in degrees.

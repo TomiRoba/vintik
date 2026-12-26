@@ -35,7 +35,7 @@ impl Player {
     fn repair(&mut self) -> Result<usize, String> {
         let mut last = (None, 0);
         let mut log = vec![];
-        for step in 0..260 {
+        for step in 0..500 {
             if self.app.bench().alive.is_some() {
                 return Ok(step);
             }
@@ -59,13 +59,15 @@ impl Player {
             let (a, b) = points.expect("place of the hint");
             let (a, b) = ((a.x, a.y), (b.x, b.y));
             match hint {
+                // Some tools only have to stay where they are.
+                Action::Rub(_) if a == b => self.gesture(a, a, 215),
                 Action::Rub(_) => {
                     self.gesture(a, b, 0);
                     self.gesture(b, a, 0);
                 }
                 Action::Finish => self.gesture(a, a, 0),
-                Action::Tighten(_) => self.gesture(a, a, 50),
-                Action::Remove(s) if screw(s) => self.gesture(a, a, 50),
+                Action::Tighten(_) => self.gesture(a, a, 70),
+                Action::Remove(s) if screw(s) => self.gesture(a, a, 70),
                 Action::Remove(_) => self.gesture(a, b, 0),
                 Action::Install(..) => self.gesture(a, (b.0, b.1 + 34.0 * self.density), 12),
             }
@@ -122,5 +124,55 @@ fn on_a_tablet() {
 fn with_random_faults() {
     for seed in 1..=60 {
         play_all(1080, 2340, 2.75, Some(seed * 7919));
+    }
+}
+
+/// What the app remembers under this name.
+fn saved(save: &str, key: &str) -> String {
+    save.lines().find_map(|l| l.strip_prefix(&format!("{key}="))).unwrap_or_default().to_string()
+}
+
+#[test]
+fn a_finished_object_is_shown_and_counted() {
+    let (w, h, density) = (1080, 2340, 2.75);
+    let mut p = Player { app: App::new("en", "", 1), density };
+    p.app.resize(w, h, density, [0.0; 4]);
+    p.app.start_level_with_story_faults(0);
+    p.app.skip_talk();
+    while p.app.auto_step() {}
+    p.wait(90);
+    p.repair().expect("only the last tap is missing");
+    p.wait(150);
+    let save = p.app.take_save().expect("save");
+    assert_eq!((saved(&save, "mended"), saved(&save, "chapter"), saved(&save, "work")), ("lantern".into(), "1".into(), String::new()));
+    p.app.take_say();
+    // The conversation follows, and its first line has a recording.
+    p.app.back();
+    assert_eq!(p.app.take_say().as_deref(), Some("voice/en/lantern-out-1.ogg"));
+}
+
+#[test]
+fn a_repair_goes_on_after_a_restart() {
+    let (w, h, density) = (1080, 2340, 2.75);
+    for free in [false, true] {
+        let mut p = Player { app: App::new("en", "", 5), density };
+        p.app.resize(w, h, density, [0.0; 4]);
+        if free { p.app.start_free(3) } else { p.app.start_level_with_story_faults(0) }
+        p.wait(90);
+        p.app.skip_talk();
+        (0..25).for_each(|_| { p.app.auto_step(); });
+        p.wait(30);
+        let before = p.app.bench().repair.save();
+        p.app.suspend();
+        let save = p.app.take_save().expect("save");
+
+        let mut q = Player { app: App::new("en", &save, 9), density };
+        q.app.resize(w, h, density, [0.0; 4]);
+        q.wait(60);
+        q.app.carry_on();
+        q.wait(90);
+        assert_eq!(q.app.bench().repair.save(), before);
+        q.app.skip_talk();
+        q.repair().unwrap_or_else(|e| panic!("{e}"));
     }
 }

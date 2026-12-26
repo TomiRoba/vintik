@@ -47,7 +47,7 @@ impl Mesh {
         let [_, r, g, b] = s.color.to_be_bytes();
         // Every colour gets its own part of the brush texture.
         let shift = (s.color % 97) as f32 * 0.137;
-        let mut emit = |p: [Vec3; 3], n: [Vec3; 3]| {
+        let mut emit = |p: [Vec3; 3], n: [Vec3; 3], edge: i8| {
             let (p, n) = (p.map(|p| spin(p) + at), n.map(spin));
             let flat = (p[1] - p[0]).cross(p[2] - p[0]);
             if flat.length_squared() < 1e-14 {
@@ -60,7 +60,7 @@ impl Mesh {
                 let m = n[i].normalize_or_zero() * 127.0;
                 out.push(Vertex {
                     pos: v.into(),
-                    nrm: [m.x as i8, m.y as i8, m.z as i8, 0],
+                    nrm: [m.x as i8, m.y as i8, m.z as i8, edge],
                     col: [r, g, b, alpha],
                     uv: [uv.x * 0.42 + shift, uv.y * 0.42 + shift * 0.7],
                 });
@@ -118,15 +118,20 @@ impl Mesh {
     }
 }
 
-type Emit<'a> = dyn FnMut([Vec3; 3], [Vec3; 3]) + 'a;
+/// Receives corners, normals and how much of a bright edge it is.
+type Emit<'a> = dyn FnMut([Vec3; 3], [Vec3; 3], i8) + 'a;
 
 fn quad(p: [Vec3; 4], n: [Vec3; 4], emit: &mut Emit) {
-    emit([p[0], p[1], p[2]], [n[0], n[1], n[2]]);
-    emit([p[0], p[2], p[3]], [n[0], n[2], n[3]]);
+    band(p, n, 0, emit);
+}
+
+fn band(p: [Vec3; 4], n: [Vec3; 4], edge: i8, emit: &mut Emit) {
+    emit([p[0], p[1], p[2]], [n[0], n[1], n[2]], edge);
+    emit([p[0], p[2], p[3]], [n[0], n[2], n[3]], edge);
 }
 
 fn circle(r: f32, hole: bool) -> Vec<Vec2> {
-    let n = (14.0 + r * 26.0).min(44.0) as usize;
+    let n = (14.0 + r * 34.0).min(60.0) as usize;
     let s = if hole { -1.0 } else { 1.0 };
     (0..n).map(|i| Vec2::from_angle(s * i as f32 / n as f32 * TAU) * r).collect()
 }
@@ -203,8 +208,8 @@ fn extrude(loops: &[Vec<Vec2>], d: f32, bevel: f32, emit: &mut Emit) {
             let up = |n: Vec3, s: f32| (n + Vec3::Z * s).normalize();
             quad([l[i].extend(b - z), l[j].extend(b - z), l[j].extend(z - b), l[i].extend(z - b)], [n0, n1, n1, n0], emit);
             if b > 0.0 {
-                quad([l[i].extend(z - b), l[j].extend(z - b), inset[j].extend(z), inset[i].extend(z)], [up(n0, 1.0), up(n1, 1.0), up(n1, 1.0), up(n0, 1.0)], emit);
-                quad([inset[i].extend(-z), inset[j].extend(-z), l[j].extend(b - z), l[i].extend(b - z)], [up(n0, -1.0), up(n1, -1.0), up(n1, -1.0), up(n0, -1.0)], emit);
+                band([l[i].extend(z - b), l[j].extend(z - b), inset[j].extend(z), inset[i].extend(z)], [up(n0, 1.0), up(n1, 1.0), up(n1, 1.0), up(n0, 1.0)], 127, emit);
+                band([inset[i].extend(-z), inset[j].extend(-z), l[j].extend(b - z), l[i].extend(b - z)], [up(n0, -1.0), up(n1, -1.0), up(n1, -1.0), up(n0, -1.0)], 127, emit);
             }
         }
         if i > 0 {
@@ -217,8 +222,8 @@ fn extrude(loops: &[Vec<Vec2>], d: f32, bevel: f32, emit: &mut Emit) {
         let (a, b, c) = (at(t[0], z), at(t[1], z), at(t[2], z));
         let up = (b - a).cross(c - a).z > 0.0;
         let (b, c, ib, ic) = if up { (b, c, t[1], t[2]) } else { (c, b, t[2], t[1]) };
-        emit([a, b, c], [Vec3::Z; 3]);
-        emit([at(t[0], -z), at(ic, -z), at(ib, -z)], [-Vec3::Z; 3]);
+        emit([a, b, c], [Vec3::Z; 3], 0);
+        emit([at(t[0], -z), at(ic, -z), at(ib, -z)], [-Vec3::Z; 3], 0);
     }
 }
 
@@ -231,8 +236,8 @@ fn cone(r1: f32, r2: f32, len: f32, emit: &mut Emit) {
         let (na, nb) = (a.extend(slope).normalize(), b.extend(slope).normalize());
         let h = len * 0.5;
         quad([(a * r1).extend(-h), (b * r1).extend(-h), (b * r2).extend(h), (a * r2).extend(h)], [na, nb, nb, na], emit);
-        emit([Vec3::Z * h, (a * r2).extend(h), (b * r2).extend(h)], [Vec3::Z; 3]);
-        emit([Vec3::Z * -h, (b * r1).extend(-h), (a * r1).extend(-h)], [-Vec3::Z; 3]);
+        emit([Vec3::Z * h, (a * r2).extend(h), (b * r2).extend(h)], [Vec3::Z; 3], 0);
+        emit([Vec3::Z * -h, (b * r1).extend(-h), (a * r1).extend(-h)], [-Vec3::Z; 3], 0);
     }
 }
 
@@ -303,8 +308,8 @@ fn rope(line: &[Vec3], t: f32, sides: usize, emit: &mut Emit) {
     for k in 0..sides {
         let l = (k + 1) % sides;
         let (a, b) = (dir(0), dir(last));
-        emit([line[0], line[0] + rings[0][l] * t, line[0] + rings[0][k] * t], [-a; 3]);
-        emit([line[last], line[last] + rings[last][k] * t, line[last] + rings[last][l] * t], [b; 3]);
+        emit([line[0], line[0] + rings[0][l] * t, line[0] + rings[0][k] * t], [-a; 3], 0);
+        emit([line[last], line[last] + rings[last][k] * t, line[last] + rings[last][l] * t], [b; 3], 0);
     }
 }
 
@@ -319,7 +324,7 @@ pub fn cable(a: Vec3, b: Vec3, sag: Vec3, color: u32) -> Vec<Vertex> {
         .collect();
     let [_, r, g, bl] = color.to_be_bytes();
     let mut out = Vec::new();
-    rope(&line, 0.035, 6, &mut |p, n| {
+    rope(&line, 0.035, 6, &mut |p, n, _| {
         for i in 0..3 {
             let m = n[i] * 127.0;
             out.push(Vertex { pos: p[i].into(), nrm: [m.x as i8, m.y as i8, m.z as i8, 0], col: [r, g, bl, 255], uv: [p[i].x, p[i].y] });

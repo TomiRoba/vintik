@@ -1,8 +1,10 @@
 use crate::kit::*;
 
 pub fn level() -> Level {
-    let wheel = || vec![rod(0.32, 0.14, DARK, O, Z), rod(0.24, 0.17, STEEL, O, Z), rod(0.08, 0.22, BRASS, O, Z), block(0.4, 0.06, 0.18, BRASS, O)];
+    let wheel = || vec![rod(0.32, 0.14, DARK, O, Z), rod(0.24, 0.17, STEEL, O, Z), block(0.4, 0.06, 0.18, BRASS, O), block(0.06, 0.4, 0.18, BRASS, O)];
     let side = |c: u32| plate(2.6, 1.15, 0.1, 0.08, c, O).cut(-0.8, 0.2, 0.55, 0.46).cut(0.0, 0.2, 0.75, 0.46).cut(0.8, 0.2, 0.55, 0.46);
+    let seat = || vec![block(0.36, 0.1, 0.6, WOOD, O), block(0.09, 0.36, 0.6, WOOD, [-0.14, 0.16, 0.0])];
+    let lamp = || vec![rod(0.17, 0.14, BRASS, O, X), blob(0.13, [0.6, 1.0, 1.0], WHITE, [0.07, 0.0, 0.0]).lit()];
     let mut back = side(RED);
     back.at = [0.0, 0.0, -0.5];
     let mut parts = vec![
@@ -13,42 +15,49 @@ pub fn level() -> Level {
             block(0.12, 0.6, 0.95, RED, [1.28, -0.28, 0.0]),
             block(0.12, 0.12, 0.95, CREAM, [1.28, 0.52, 0.0]),
             block(0.1, 0.5, 0.1, CREAM, [1.28, 0.25, -0.42]), block(0.1, 0.5, 0.1, CREAM, [1.28, 0.25, 0.42]),
-            block(0.4, 0.12, 0.7, WOOD, [0.2, -0.3, -0.05]), block(0.1, 0.4, 0.7, WOOD, [0.05, -0.14, -0.05]),
-            block(0.2, 0.1, 0.8, DARK, [-1.42, -0.55, 0.0]), block(0.2, 0.1, 0.8, DARK, [1.42, -0.55, 0.0]),
+            rod(0.04, 0.4, STEEL, [0.98, -0.3, 0.2], Y),
         ]),
-        part("motor", "Motor", [-0.75, -0.3, 0.0], F, vec![
-            rod(0.24, 0.6, TEAL, O, X), rod(0.27, 0.1, BRASS, [0.1, 0.0, 0.0], X), rod(0.06, 0.85, SILVER, O, X),
-        ]).by(&["side"]).can(&[Worn, Dirty]),
-        part("driver", "Little driver", [0.82, -0.22, 0.0], UP, vec![
+        part("motor", "Motor", [-0.72, -0.3, 0.0], F, motor(0.22, 0.56, TEAL)).by(&["bracket"]).can(&[Worn, Dry]),
+        part("bracket", "Motor clamp", [-0.72, -0.3, 0.26], F, vec![plate(0.2, 0.44, 0.05, 0.05, STEEL, O)]).by(&["bracket1", "bracket2"]),
+        part("seat1", "Seat", [0.0, -0.42, 0.0], UP, seat()).fit("seat").by(&["roof"]).can(&[Cracked, Worn]),
+        part("seat2", "Seat", [0.46, -0.42, 0.0], UP, seat()).fit("seat").by(&["roof"]).can(&[Worn]),
+        part("driver", "Little driver", [0.92, -0.22, -0.05], UP, vec![
             cone(0.2, 0.13, 0.45, NAVY, [0.0, 0.0, 0.0], Y), ball(0.15, 0xF0C4A0, [0.0, 0.34, 0.0]),
             rod(0.16, 0.08, NAVY, [0.0, 0.45, 0.0], Y), block(0.14, 0.03, 0.16, DARK, [0.13, 0.42, 0.0]),
-        ]).by(&["roof"]).can(&[Cracked, Dirty]),
+        ]).by(&["roof"]).can(&[Cracked]),
         part("side", "Side panel", [0.0, 0.0, 0.5], F, vec![
             side(RED), block(2.5, 0.07, 0.05, MUSTARD, [0.0, -0.14, 0.05]),
             plate(2.4, 0.5, 0.02, 0.04, SKY, [0.0, 0.2, 0.0]).glass(0.22),
-        ]).by(&["side1", "side2"]).can(&[Dirty, Cracked]),
+        ]).by(&["side1", "side2", "side3", "side4"]).can(&[Cracked, Dirty]),
         part("roof", "Roof", [0.0, 0.66, 0.0], UP, vec![
-            block(2.9, 0.18, 1.2, CREAM, O), block(2.3, 0.14, 0.7, CREAM, [0.0, 0.14, 0.0]),
-        ]).by(&["roof1", "roof2", "pole"]).can(&[Dirty]),
-        part("pole", "Trolley pole", [-0.3, 0.9, 0.0], UP, vec![
+            block(2.9, 0.18, 1.2, CREAM, O), plate(1.9, 0.1, 0.66, 0.04, SAND, [0.0, 0.1, 0.0]),
+        ]).by(&["roof1", "roof2", "roof3", "roof4", "vent"]).can(&[Cracked]),
+        part("vent", "Roof hatch", [0.0, 0.86, 0.0], UP, vec![block(2.0, 0.12, 0.7, CREAM, O), block(1.6, 0.05, 0.08, SAND, [0.0, 0.06, 0.2]), block(1.6, 0.05, 0.08, SAND, [0.0, 0.06, -0.2])])
+            .by(&["vent1", "vent2", "pole"]),
+        part("pole", "Trolley pole", [-0.3, 0.98, 0.0], UP, vec![
             rod(0.12, 0.1, DARK, O, Y), tube(&[[0.0, 0.0, 0.0], [0.45, 0.35, 0.0], [0.95, 0.55, 0.0]], 0.035, STEEL), rod(0.09, 0.08, BRASS, [0.97, 0.57, 0.0], Z),
-        ]).can(&[Worn]),
-        part("lamp", "Headlamp", [1.36, -0.2, 0.0], RT, vec![
-            rod(0.2, 0.14, BRASS, O, X), blob(0.15, [0.6, 1.0, 1.0], WHITE, [0.07, 0.0, 0.0]).lit(),
-        ]).can(&[Worn, Dirty]),
-        part("wheel1", "Wheel", [-0.75, -0.76, 0.5], F, wheel()).fit("wheel").can(&[Worn]),
-        part("wheel2", "Wheel", [0.75, -0.76, 0.5], F, wheel()).fit("wheel").can(&[Worn]),
-        part("wheel3", "Wheel", [-0.75, -0.76, -0.5], BK, wheel()).fit("wheel").can(&[Worn]),
-        part("wheel4", "Wheel", [0.75, -0.76, -0.5], BK, wheel()).fit("wheel").can(&[Worn, Dirty]),
+        ]).can(&[Worn, Dry]),
+        part("lamp1", "Headlamp", [1.36, -0.2, 0.26], RT, lamp()).fit("lamp").can(&[Worn]),
+        part("lamp2", "Headlamp", [1.36, -0.2, -0.26], RT, lamp()).fit("lamp").can(&[Worn, Joint]),
+        part("bumper", "Bumper", [1.42, -0.56, 0.0], RT, vec![block(0.14, 0.14, 1.0, DARK, O), block(0.06, 0.06, 0.7, STEEL, [0.07, 0.0, 0.0])]).can(&[Worn, Cracked]),
     ];
-    parts.extend(screws("side", 0.09, &[[-1.15, -0.4, 0.56], [1.15, -0.4, 0.56]], F));
-    parts.extend(screws("roof", 0.1, &[[-1.0, 0.89, 0.0], [1.0, 0.89, 0.0]], UP));
+    for (i, (x, z)) in [(-0.75, 0.5), (0.75, 0.5), (-0.75, -0.5), (0.75, -0.5)].into_iter().enumerate() {
+        let dir = if z > 0.0 { F } else { BK };
+        let nut = format!("hub{}", i + 1);
+        parts.push(part(&format!("wheel{}", i + 1), "Wheel", [x, -0.76, z], dir, wheel()).fit("wheel").by(&[&nut]).can(&[Worn, Dry]));
+        parts.push(screw(&nut, 0.08, [x, -0.76, z * 1.2], dir));
+    }
+    parts.extend(screws("side", 0.08, &corners(1.18, 0.44, 0.56), F));
+    parts.extend(inner("bracket", 0.065, &[[-0.72, -0.14, 0.29], [-0.72, -0.46, 0.29]], F, &["side"]));
+    parts.extend(screws("roof", 0.09, &[[-1.22, 0.76, -0.4], [1.22, 0.76, -0.4], [1.22, 0.76, 0.4], [-1.22, 0.76, 0.4]], UP));
+    parts.extend(screws("vent", 0.08, &[[-0.84, 0.93, 0.0], [0.84, 0.93, 0.0]], UP));
     Level {
-        id: "tram", name: "Toy tram", view: (-12.0, -24.0), size: 1.85, parts,
-        faults: vec![("wheel2", Worn), ("motor", Dirty), ("driver", Cracked)],
+        id: "tram", name: "Toy tram", place: (Surface::Linen, 4), view: (-12.0, -24.0), size: 1.85, parts,
+        faults: vec![("driver", Cracked), ("motor", Worn), ("wheel2", Worn), ("wheel4", Dry), ("wheel3", Worn), ("lamp2", Joint), ("seat2", Worn), ("pole", Dry), ("side", Cracked), ("bumper", Worn)],
         alive: vec![
             ("wheel1", Spin([0.0, 0.0, -5.0])), ("wheel2", Spin([0.0, 0.0, -5.0])), ("wheel3", Spin([0.0, 0.0, -5.0])), ("wheel4", Spin([0.0, 0.0, -5.0])),
-            ("driver", Swing([0.0, 0.5, 0.0])), ("motor", Spin([6.0, 0.0, 0.0])),
+            ("hub1", Spin([0.0, 0.0, -5.0])), ("hub2", Spin([0.0, 0.0, -5.0])), ("hub3", Spin([0.0, 0.0, -5.0])), ("hub4", Spin([0.0, 0.0, -5.0])),
+            ("driver", Swing([0.0, 0.5, 0.0])), ("motor", Spin([6.0, 0.0, 0.0])), (WHOLE, Bob([0.32, 0.03, 0.0])),
         ],
         voice: Voice::Ring,
     }

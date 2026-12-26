@@ -14,6 +14,7 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private GameView view;
     private final Sound sound = new Sound();
+    private Voice voice;
     private Updater updater;
 
     @Override
@@ -25,7 +26,11 @@ public final class MainActivity extends Activity {
         }
         final SharedPreferences prefs = getSharedPreferences("game", MODE_PRIVATE);
         Native.create(Locale.getDefault().getLanguage(), prefs.getString("save", ""), (int) System.nanoTime());
-        view = new GameView(this, text -> prefs.edit().putString("save", text).apply());
+        view = new GameView(this, new GameView.Listener() {
+            @Override public void onSave(String text) { prefs.edit().putString("save", text).apply(); }
+            @Override public void onSay(String file, float volume) { runOnUiThread(() -> voice.say(file, volume)); }
+        });
+        voice = new Voice(getAssets(), on -> view.run(() -> Native.speaking(on)));
         setContentView(view);
         fullscreen();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -92,6 +97,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         sound.pause();
+        voice.stop();
         // No frame follows, so the text is stored right here.
         view.queueEvent(() -> {
             Native.suspend();

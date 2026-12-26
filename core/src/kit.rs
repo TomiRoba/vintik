@@ -3,7 +3,8 @@
 //! Objects face +Z and up is +Y. A typical object is two to three units wide.
 #![allow(clippy::upper_case_acronyms)]
 
-pub use crate::model::{Alive, Alive::*, Axis::*, Fault, Fault::*, Level, Part, Shape, Voice, V3};
+pub use crate::model::{Alive, Alive::*, Axis::*, Fault, Fault::*, Level, Part, Shape, Voice, V3, WHOLE};
+pub use crate::theme::Surface;
 use crate::model::{Axis, Cable, Finish, Form, Hole, Kind};
 
 pub const F: V3 = [0.0, 0.0, 1.0];
@@ -158,6 +159,11 @@ pub fn screws(prefix: &str, r: f32, at: &[V3], dir: V3) -> Vec<Part> {
     at.iter().enumerate().map(|(i, p)| screw(&format!("{prefix}{}", i + 1), r, *p, dir)).collect()
 }
 
+/// Screws below other parts.
+pub fn inner(prefix: &str, r: f32, at: &[V3], dir: V3, by: &[&str]) -> Vec<Part> {
+    screws(prefix, r, at, dir).into_iter().map(|s| s.by(by)).collect()
+}
+
 /// Four corners of a rectangle, for screws.
 pub fn corners(x: f32, y: f32, z: f32) -> [V3; 4] {
     [[-x, y, z], [x, y, z], [x, -y, z], [-x, -y, z]]
@@ -206,6 +212,40 @@ pub fn cog(r: f32, color: u32) -> Vec<Shape> {
         rod(r * 0.34, 0.18, DARK, O, Z),
         rod(r * 0.16, 0.25, SILVER, O, Z),
     ]
+}
+
+/// A green board with parts on it, seen from the side `s` of Z (1 or -1).
+pub fn board(w: f32, h: f32, s: f32) -> Vec<Shape> {
+    let z = |d: f32| s * (0.03 + d * 0.5);
+    vec![
+        plate(w, h, 0.06, 0.05, GREEN, O),
+        block(h * 0.42, h * 0.42, 0.08, INK, [w * 0.02, h * 0.05, z(0.08)]),
+        rod(h * 0.13, 0.16, SKY, [-w * 0.22, h * 0.2, z(0.16)], Z),
+        rod(h * 0.13, 0.16, CORAL, [-w * 0.22, -h * 0.18, z(0.16)], Z),
+        block(w * 0.13, h * 0.12, 0.07, BRASS, [w * 0.26, h * 0.24, z(0.07)]),
+        block(w * 0.13, h * 0.12, 0.07, SAND, [w * 0.26, -h * 0.02, z(0.07)]),
+        block(w * 0.13, h * 0.12, 0.07, BRASS, [w * 0.26, -h * 0.26, z(0.07)]),
+    ]
+}
+
+/// A glass fuse along the X axis.
+pub fn fuse(len: f32, r: f32) -> Vec<Shape> {
+    vec![
+        rod(r * 0.35, len * 0.6, CORAL, O, X), rod(r * 0.9, len * 0.6, SKY, O, X).glass(0.45),
+        rod(r, len * 0.24, SILVER, [-len * 0.38, 0.0, 0.0], X), rod(r, len * 0.24, SILVER, [len * 0.38, 0.0, 0.0], X),
+    ]
+}
+
+/// A little electric motor along the X axis.
+pub fn motor(r: f32, len: f32, color: u32) -> Vec<Shape> {
+    vec![
+        rod(r, len, color, O, X), rod(r * 1.08, len * 0.18, BRASS, [len * 0.2, 0.0, 0.0], X), rod(r * 0.6, len * 1.14, DARK, O, X), rod(r * 0.24, len * 1.5, SILVER, O, X),
+    ]
+}
+
+/// A flat spring wound in circles.
+pub fn coil(r: f32, d: f32, hub: u32) -> Vec<Shape> {
+    vec![hoop(r, r * 0.86, d, STEEL, O, Z), hoop(r * 0.7, r * 0.57, d, STEEL, O, Z), hoop(r * 0.44, r * 0.33, d, STEEL, O, Z), rod(r * 0.2, d * 1.2, hub, O, Z)]
 }
 
 /// A battery along the X axis.

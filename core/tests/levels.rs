@@ -2,8 +2,8 @@
 
 use repair_core::kit::Fault;
 use repair_core::levels;
-use repair_core::model::{Alive, Kind, Level};
-use repair_core::repair::{random_faults, Action, Repair, Rng};
+use repair_core::model::{Alive, Kind, Level, WHOLE};
+use repair_core::repair::{effort, random_faults, Action, Repair, Rng, LONG};
 use std::collections::HashSet;
 
 /// Plays by the hints until everything works; returns the number of steps.
@@ -11,16 +11,15 @@ fn solve(level: Level, faults: &[(&str, Fault)]) -> usize {
     let id = level.id;
     let mut r = Repair::new(level, faults);
     for step in 0..400 {
-        match r.next() {
-            Action::Rub(i) => r.items[i].spots.iter_mut().for_each(|s| *s = 1.0),
-            Action::Remove(s) => assert!(r.remove(s).is_some(), "{id}: hint removes a blocked part {}", r.part(s).id),
-            Action::Install(i, s) => r.install(i, s).unwrap(),
-            Action::Tighten(s) => r.slots[s].tight = 1.0,
-            Action::Finish => {
-                assert!(r.done(), "{id}: stuck with {faults:?}");
-                return step;
-            }
+        let a = r.next();
+        if a == Action::Finish {
+            assert!(r.done(), "{id}: stuck with {faults:?}");
+            return step;
         }
+        if let Action::Remove(s) = a {
+            assert!(r.check_remove(s).is_ok(), "{id}: hint removes a blocked part {}", r.part(s).id);
+        }
+        r.apply(a);
     }
     panic!("{id}: endless hints with {faults:?}");
 }
@@ -28,10 +27,43 @@ fn solve(level: Level, faults: &[(&str, Fault)]) -> usize {
 #[test]
 fn story_faults_are_solvable() {
     for l in levels::ALL {
+        println!("{}: {} parts, {:.0} s", l().id, l().parts.len(), effort(&l(), &l().faults));
+    }
+    for l in levels::ALL {
         let level = l();
         let faults = level.faults.clone();
-        assert!(!faults.is_empty());
-        assert!(solve(level, &faults) > 3);
+        let time = effort(&level, &faults);
+        assert!(time >= LONG, "{}: only {time:.0} seconds", level.id);
+        assert!(solve(level, &faults) > 40);
+    }
+}
+
+#[test]
+fn dirt_is_rare_and_every_object_has_its_own_table() {
+    let dirty = levels::ALL.iter().filter(|l| l().faults.iter().any(|f| f.1 == Fault::Dirty)).count();
+    assert!(dirty <= 2, "{dirty} stories with dirt");
+    let places: HashSet<_> = levels::ALL.iter().map(|l| l().place).collect();
+    assert_eq!(places.len(), levels::count());
+}
+
+#[test]
+fn a_repair_can_be_put_aside() {
+    for l in levels::ALL {
+        let level = l();
+        let faults = level.faults.clone();
+        let mut r = Repair::new(level, &faults);
+        for _ in 0..200 {
+            let a = r.next();
+            r.apply(a);
+            let mut other = Repair::new(l(), &faults);
+            assert!(other.load(&r.save()));
+            assert_eq!(other.save(), r.save());
+            assert_eq!(other.next(), r.next());
+        }
+        let mut other = Repair::new(l(), &faults);
+        for bad in ["", "x", "1:1:,2:1:", &r.save().replacen(':', ":9", 1)] {
+            assert!(!other.load(bad), "{bad}");
+        }
     }
 }
 
@@ -52,8 +84,9 @@ fn random_faults_are_solvable() {
     for l in levels::ALL {
         for _ in 0..200 {
             let faults = random_faults(&l(), &mut rng);
-            assert!(faults.len() >= 2, "{}: too few parts can break", l().id);
+            assert!(faults.iter().filter(|f| f.1 == Fault::Dirty).count() <= 1);
             let f: Vec<_> = faults.iter().map(|f| (f.0.as_str(), f.1)).collect();
+            assert!(effort(&l(), &f) >= LONG, "{}: too few parts can break", l().id);
             solve(l(), &f);
         }
     }
@@ -68,6 +101,9 @@ fn levels_are_well_formed() {
         let names: HashSet<_> = level.parts.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(names.len(), level.parts.len(), "{}: part ids are not unique", level.id);
         for (id, a) in &level.alive {
+            if *id == WHOLE {
+                continue;
+            }
             let p = level.parts.iter().find(|p| p.id == *id).unwrap_or_else(|| panic!("{}: no part {id}", level.id));
             assert!(!matches!(a, Alive::Show) || p.fixed, "{}: {id} must be fixed to be shown later", level.id);
         }
@@ -91,11 +127,15 @@ fn a_worn_part_is_refused_and_inner_parts_come_first() {
     let mut r = Repair::new(level, &[("bulb", Fault::Worn)]);
     let (lens, bulb) = (slot(&r, "lens"), slot(&r, "bulb"));
     assert!(r.remove(lens).is_none(), "the lens is held by screws");
-    for s in ["front1", "front2"] {
+    for s in ["front1", "front2", "front3", "front4", "bezel"] {
         let s = slot(&r, s);
         r.remove(s).unwrap();
     }
     let lens_item = r.remove(lens).unwrap();
+    for s in ["gasket", "reflector"] {
+        let s = slot(&r, s);
+        r.remove(s).unwrap();
+    }
     let old = r.remove(bulb).unwrap();
     assert!(r.items[old].scrapped);
     assert!(r.install(old, bulb).is_err());

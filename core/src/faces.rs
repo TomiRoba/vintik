@@ -11,7 +11,7 @@ struct Look {
     back: u32,
 }
 
-pub fn draw(c: &mut Canvas, who: Who, m: Vec2, r: f32, _accent: u32, time: f32) {
+pub fn draw(c: &mut Canvas, who: Who, m: Vec2, r: f32, woman: bool, time: f32) {
     let l = match who {
         Who::You => Look { skin: 0xE9B78F, hair: 0x5B3A34, coat: 0x3F9490, back: 0xF6D3B4 },
         Who::Otto => Look { skin: 0xF0C4A0, hair: 0xE8E3DC, coat: 0x3B4D78, back: 0xBFE0D3 },
@@ -32,7 +32,7 @@ pub fn draw(c: &mut Canvas, who: Who, m: Vec2, r: f32, _accent: u32, time: f32) 
         Who::Varga => { oval(c, 0.0, -0.22, 0.47, 0.45, l.hair); oval(c, 0.05, -0.68, 0.2, 0.17, l.hair) }
         Who::Mira => { oval(c, -0.46, 0.0, 0.17, 0.3, l.hair); oval(c, 0.46, 0.0, 0.17, 0.3, l.hair); oval(c, 0.0, -0.2, 0.45, 0.42, l.hair) }
         Who::Leon => { for (x, y) in [(-0.33, -0.3), (0.33, -0.3), (-0.18, -0.52), (0.18, -0.52), (0.0, -0.56), (-0.4, -0.1), (0.4, -0.1)] { oval(c, x, y, 0.2, 0.2, l.hair) } }
-        Who::You => oval(c, 0.0, -0.1, 0.45, 0.5, l.hair),
+        Who::You if woman => { oval(c, 0.0, -0.1, 0.47, 0.5, l.hair); oval(c, -0.36, 0.26, 0.15, 0.3, l.hair); oval(c, 0.36, 0.26, 0.15, 0.3, l.hair) }
         _ => oval(c, 0.0, -0.18, 0.42, 0.42, l.hair),
     }
     // Shoulders stay inside the circle.
@@ -104,6 +104,14 @@ pub fn draw(c: &mut Canvas, who: Who, m: Vec2, r: f32, _accent: u32, time: f32) 
         Who::You => {
             oval(c, -0.14, -0.38, 0.26, 0.14, l.hair);
             oval(c, 0.2, -0.36, 0.2, 0.12, l.hair);
+            if !woman {
+                oval(c, 0.02, -0.5, 0.3, 0.13, l.hair);
+                line(c, (-0.36, -0.22), (-0.36, -0.08), 0.09, l.hair);
+                line(c, (0.36, -0.22), (0.36, -0.08), 0.09, l.hair);
+            }
+            // Straps of the apron
+            line(c, (-0.24, 0.52), (-0.2, 0.88), 0.09, 0xF2D58A);
+            line(c, (0.24, 0.52), (0.2, 0.88), 0.09, 0xF2D58A);
         }
     }
 }

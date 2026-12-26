@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Turns a square picture with a plain background into the icons of the app.
+"""Turns a square picture that has its subject in the middle into the icons of the app.
 
-    repair-desktop --shot build/icon.png --size 1024x1024 --icon cup
+    repair-desktop --shot build/icon.png --size 1024x1024 --icon screw
     python tools/make_icon.py build/icon.png
 """
 
@@ -15,9 +15,10 @@ RES = Path(__file__).resolve().parent.parent / "android/res"
 
 def main():
     art = Image.open(sys.argv[1]).convert("RGB")
-    # Launchers cut the outer third of an adaptive icon off.
-    layer = Image.new("RGB", (432, 432), art.getpixel((4, 4)))
-    layer.paste(art.resize((300, 300), Image.LANCZOS), (66, 66))
+    # Launchers show the inner two thirds of an adaptive icon and move the rest a little.
+    layer = art.resize((432, 432), Image.LANCZOS)
+    edge = art.width // 6
+    art = art.crop((edge, edge, art.width - edge, art.height - edge))
     out = RES / "drawable-nodpi/icon.webp"
     out.parent.mkdir(exist_ok=True)
     layer.save(out, quality=92)

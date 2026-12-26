@@ -18,6 +18,10 @@ final class Native {
     static native boolean back();
     static native void suspend();
     static native String save();
+    /** A recording to play, empty for silence, null if nothing changed. */
+    static native String say();
+    static native float volume();
+    static native void speaking(boolean on);
     static native void update(int state, String version, float progress);
     /** Fills interleaved stereo samples; called on the sound thread. */
     static native void sound(int rate, short[] out);

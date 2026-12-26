@@ -1,6 +1,6 @@
 # Vintik
 
-A calm game about mending things, for Android. Open an old camera, a music box or a phone, clean it, glue the cracks with gold, replace what is worn out, and watch it come back to life.
+A calm game about mending things, for Android. Open an old camera, a music box or a phone, solder, oil, glue the cracks with gold, replace what is worn out, and watch it come back to life.
 
 Vintik is Russian for a little screw.
 
@@ -9,8 +9,10 @@ Vintik is Russian for a little screw.
 **[Download for Android](https://github.com/TomiRoba/vintik/releases/latest)**. The game updates itself from there.
 
 - **Story.** Twelve chapters at the lost property office at the last stop of tram line 9. The first one teaches how to play.
-- **Workshop.** Any object, with different faults every time.
-- Five moods for the table, three quiet tunes, English and Russian.
+- **Workshop.** Any object, with different faults every time. Mended things can be taken out again and looked at while they work.
+- About thirty parts in every object, and at least five minutes of work. An unfinished repair waits for you.
+- Real tools that go back to their place, and a dish for the screws.
+- Every object has its own table and light. Three quiet tunes, English and Russian.
 - Works offline. No ads, no purchases, no tracking.
 - Android 5.0 or newer. The package is about 3 MB.
 
@@ -40,7 +42,7 @@ The package needs Rust with the targets `aarch64-linux-android`, `armv7-linux-an
 
 Releases are signed with a private key: `tools/build_apk.py --release` reads `~/.android/vintik.properties` with the lines `storeFile=`, `storePassword=` and `keyAlias=`. Updates only install over an app signed with the same key.
 
-New objects are welcome: see [docs/LEVELS.md](docs/LEVELS.md).
+New objects are welcome: see [docs/LEVELS.md](docs/LEVELS.md). The story is ready for recorded voices: see [docs/VOICES.md](docs/VOICES.md).
 
 ## License
 

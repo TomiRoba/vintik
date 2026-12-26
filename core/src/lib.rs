@@ -12,8 +12,10 @@ pub mod lang;
 pub mod levels;
 pub mod mesh;
 pub mod model;
+pub mod rack;
 pub mod repair;
 pub mod story;
 pub mod theme;
 
+pub use glam;
 pub use glow;

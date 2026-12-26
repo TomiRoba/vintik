@@ -9,6 +9,8 @@ fn everything_is_translated() {
     all.extend(app::PEOPLE.iter().map(|w| w.name()));
     all.extend(theme::THEMES.iter().map(|t| t.name));
     all.extend(audio::TRACKS.iter().map(|t| t.name));
+    use repair_core::model::Tool::*;
+    all.extend([Driver, Glue, Napkin, Oil, Iron, Pencil].map(|t| t.name()));
     for c in story::CHAPTERS {
         all.push(c.title);
         all.extend(c.intro.iter().chain(c.outro).map(|l| l.1));

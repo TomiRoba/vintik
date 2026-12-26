@@ -188,6 +188,10 @@ impl Audio {
             Cue::Ready => self.tune(Keys, &[(0.0, 72.0), (0.12, 76.0), (0.24, 79.0)], 1.4, 0.24),
             Cue::Win => self.tune(Keys, &[(0.9, 60.0), (0.9, 67.0), (1.05, 72.0), (1.2, 76.0), (1.35, 79.0), (1.6, 84.0)], 2.6, 0.2),
             Cue::Voice(v) => self.voice(v),
+            Cue::Oil => { self.play(Sine, 0.0, (520.0, 1150.0), 0.004, 0.07, 0.24); self.play(Sine, 0.09, (700.0, 1500.0), 0.004, 0.05, 0.1) }
+            Cue::Solder => { let f = self.rng.range(5200.0, 7000.0); self.play(Noise, 0.0, (f, f * 0.7), 0.06, 0.4, 0.13) }
+            Cue::Wind => { let f = self.rng.range(1300.0, 1700.0); self.play(Noise, 0.0, (f * 2.0, f), 0.001, 0.03, 0.26); self.play(Sine, 0.0, (f * 0.3, f * 0.2), 0.002, 0.04, 0.1) }
+            Cue::Tool => { self.play(Sine, 0.22, (260.0, 170.0), 0.002, 0.08, 0.26); self.play(Noise, 0.22, (1400.0, 500.0), 0.002, 0.06, 0.16) }
         }
     }
 

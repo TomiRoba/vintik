@@ -98,13 +98,13 @@ export!(Java_io_github_tomiroba_vintik_Native_frame(env, dt: jfloat) -> jint {
             bits |= match c {
                 _ if !a.settings.haptics => 0,
                 Cue::Snap | Cue::ScrewIn | Cue::ScrewOut | Cue::Refuse | Cue::Healed | Cue::Win => 4,
-                Cue::Tap | Cue::Pick | Cue::Drop | Cue::Ratchet(_) | Cue::Spot(_) => 2,
+                Cue::Tap | Cue::Pick | Cue::Drop | Cue::Ratchet(_) | Cue::Spot(_) | Cue::Oil | Cue::Solder | Cue::Wind => 2,
                 _ => 0,
             };
         }
         let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         s.cues.append(&mut a.cues);
-        (s.music, s.sound, s.track, s.muffled) = (a.settings.music, a.settings.sound, a.settings.track, a.paused());
+        (s.music, s.sound, s.track, s.muffled) = (a.settings.music * if a.speaking { 0.35 } else { 1.0 }, a.settings.sound, a.settings.track, a.paused());
         bits
     })
 });
@@ -126,6 +126,16 @@ export!(Java_io_github_tomiroba_vintik_Native_save(env) -> jstring {
         None => std::ptr::null_mut(),
     }
 });
+
+// Recording to play from the assets, empty to be silent, or null when nothing changed.
+export!(Java_io_github_tomiroba_vintik_Native_say(env) -> jstring {
+    match with(App::take_say) {
+        Some(s) => text(&env, &s),
+        None => std::ptr::null_mut(),
+    }
+});
+export!(Java_io_github_tomiroba_vintik_Native_volume(env) -> jfloat { with(|a| a.settings.sound) });
+export!(Java_io_github_tomiroba_vintik_Native_speaking(env, on: jboolean) { with(|a| a.speaking = on != 0) });
 
 // 0: nothing, 1: loading, 2: installing, 3: failed.
 export!(Java_io_github_tomiroba_vintik_Native_update(env, state: jint, version: JString, progress: jfloat) {

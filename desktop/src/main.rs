@@ -6,8 +6,9 @@
 //!   --size 1080x2340 --lang ru --theme 0..4 --frames 60 --density 2.6
 //!   --level clock      opens an object in free mode, --chapter 0 one of the story
 //!   --steps 5          solves that many steps first, --turn yaw,pitch in degrees
-//!   --screen title|talk|work|shelf|pause|win
-//! repair-desktop --shot out.png --size 1024x1024 --icon cup    draws an icon
+//!   --screen title|talk|work|tool|show|shelf|pause|win
+//! repair-desktop --shot out.png --size 1024x1024 --icon screw  draws an icon
+//! repair-desktop --lines ru            prints the lines of the story for recording
 //! repair-desktop --wav out.wav        writes a minute of music, --track 0..2
 //! ```
 
@@ -17,7 +18,8 @@ use glutin::display::{GetGlDisplay, GlDisplay};
 use glutin::surface::{GlSurface, Surface, SwapInterval, WindowSurface};
 use glutin_winit::{DisplayBuilder, GlWindow};
 use repair_core::app::{App, Touch};
-use repair_core::{audio, levels};
+use repair_core::lang::Lang;
+use repair_core::{audio, levels, story};
 use std::num::NonZeroU32;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -85,6 +87,27 @@ impl Shell {
         match screen.as_str() {
             "shelf" => self.app.open_shelf(),
             "pause" => self.app.open_menu(),
+            "tool" => {
+                // Does what the hint says and stops in the middle.
+                self.run(60);
+                self.app.bench().ask_hint();
+                self.run(50);
+                let (a, _) = self.app.bench().hint_points().expect("hint");
+                self.app.touch(Touch::Down, 0, a.x, a.y);
+                self.run(2);
+                self.app.touch(Touch::Move, 0, a.x + 1.0, a.y);
+            }
+            "show" => {
+                for _ in 0..400 {
+                    self.app.auto_step();
+                }
+                let size = self.gl.as_ref().unwrap().window.inner_size();
+                self.run(120);
+                self.app.touch(Touch::Down, 0, size.width as f32 * 0.5, size.height as f32 * 0.4);
+                self.run(3);
+                self.app.touch(Touch::Up, 0, size.width as f32 * 0.5, size.height as f32 * 0.4);
+                self.run(120);
+            }
             "win" => {
                 let size = self.gl.as_ref().unwrap().window.inner_size();
                 let (x, y) = (size.width as f32 * 0.5, size.height as f32 * 0.42);
@@ -105,9 +128,8 @@ impl Shell {
         self.app.dirty();
         self.app.frame(0.0);
         if let Some(name) = self.arg("--icon") {
-            let (level, back) = icons::icon(name);
-            let back = self.arg("--back").and_then(|b| u32::from_str_radix(b, 16).ok()).unwrap_or(back);
-            self.app.draw_icon(level, back);
+            let level = icons::icon(name);
+            self.app.draw_icon(level);
         }
         let s = self.gl.as_ref().unwrap().window.inner_size();
         let px = self.app.pixels().expect("picture");
@@ -141,7 +163,9 @@ impl ApplicationHandler for Shell {
         unsafe { self.app.attach(gl).unwrap_or_else(|e| panic!("{e}")) };
         let s = window.inner_size();
         self.app.resize(s.width as i32, s.height as i32, self.num("--density", if hidden { 2.0 } else { 1.4 }), [0.0; 4]);
-        self.app.use_theme(self.num("--theme", 0));
+        if let Some(m) = self.arg("--theme").and_then(|m| m.parse().ok()) {
+            self.app.use_mood(m);
+        }
         self.gl = Some(Gl { window, surface, context });
         if let Some(path) = shot {
             self.prepare();
@@ -215,11 +239,29 @@ fn wav(path: &str, track: usize) {
     std::fs::write(path, f).unwrap();
 }
 
+/// The script for the voice actors, see docs/VOICES.md.
+fn lines(code: &str) {
+    let lang = Lang::new(Lang::find(code));
+    for c in story::CHAPTERS {
+        for (outro, part) in [(false, c.intro), (true, c.outro)] {
+            for (i, (who, text)) in part.iter().enumerate() {
+                let heroes: &[Option<bool>] = if *who == story::Who::You { &[Some(true), Some(false)] } else { &[None] };
+                for h in heroes {
+                    println!("{}\t{}\t{}", story::line_id(c, outro, i, *h), lang.t(who.name()), lang.t(text));
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let get = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
     if let Some(path) = get("--wav") {
         return wav(&path, get("--track").and_then(|t| t.parse().ok()).unwrap_or(0));
+    }
+    if let Some(code) = get("--lines") {
+        return lines(&code);
     }
     let lang = get("--lang").unwrap_or("en".into());
     let save = get("--save").map(|s| s.replace(';', "\n")).unwrap_or_default();

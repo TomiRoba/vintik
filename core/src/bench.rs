@@ -4,9 +4,10 @@ use crate::canvas::Canvas;
 use crate::gfx::{Draw, Gfx, Light, MeshId, Pass};
 use crate::kit;
 use crate::mesh::{cable, Mesh, Vertex};
-use crate::model::{Alive, Fault, Finish, Kind, Level, Voice};
-use crate::repair::{Action, ItemId, Refusal, Repair, Rng, SlotId, SPOTS};
-use crate::theme::{rgb, Theme};
+use crate::model::{Alive, Fault, Kind, Level, Tool, Voice, WHOLE};
+use crate::rack::{self, Area};
+use crate::repair::{Action, ItemId, Refusal, Repair, Rng, SlotId};
+use crate::theme::{rgb, Theme, REACH};
 use glam::{vec2, vec3, Mat4, Quat, Vec2, Vec3, Vec4};
 use std::f32::consts::{PI, TAU};
 
@@ -16,7 +17,7 @@ pub enum Cue {
     Tap, Pick, Snap, Drop, Scrap, Refuse, Rub, Glue, Spot(u32), Healed,
     /// Clicks of a screw, 0 to 1 tells how tight it is.
     Ratchet(f32),
-    ScrewOut, ScrewIn, Ready, Voice(Voice), Win,
+    ScrewOut, ScrewIn, Ready, Voice(Voice), Win, Oil, Solder, Wind, Tool,
 }
 
 /// Messages shown on top of the bench.
@@ -58,6 +59,7 @@ struct View {
     /// Progress of the current move, 1 when it rests.
     k: f32,
     shake: f32,
+    /// Place in the dish, for screws.
     cell: Option<usize>,
     spots: Vec<Spot>,
     /// Sinks into the scrap box when positive.
@@ -69,6 +71,20 @@ struct Looks {
     gpu: Vec<(MeshId, Pass)>,
     center: Vec3,
     radius: f32,
+    /// How it lies on the table: rotation, width and height seen from above, lowest point.
+    rest: Quat,
+    span: Vec2,
+    low: f32,
+}
+
+/// A tool on its way between its place on the table and the work.
+struct Held {
+    kind: Tool,
+    home: Pose,
+    pose: Pose,
+    work: Option<Pose>,
+    /// Seconds until it goes back.
+    stay: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,16 +127,20 @@ struct Spark {
     vel: Vec3,
     life: f32,
     color: u32,
+    /// A note of music rises instead of falling.
+    note: bool,
 }
 
 struct Tools {
-    driver: Vec<(MeshId, Pass)>,
-    cloth: Vec<(MeshId, Pass)>,
-    glue: Vec<(MeshId, Pass)>,
+    /// In the order of `Bench::rack`.
+    rack: Vec<Vec<(MeshId, Pass)>>,
+    dish: Vec<(MeshId, Pass)>,
+    mug: Vec<(MeshId, Pass)>,
+    tape: Vec<(MeshId, Pass)>,
+    drop: Vec<(MeshId, Pass)>,
     dirt: MeshId,
     seam: MeshId,
     table: MeshId,
-    mat: MeshId,
     cable: Vec<MeshId>,
 }
 
@@ -139,18 +159,24 @@ pub struct Bench {
     zoom: f32,
     /// Slow turning on the title screen.
     pub idle_turn: bool,
+    tall: bool,
     pub locked: bool,
     cam: Camera,
     dist: f32,
-    cells: Vec<(Vec3, f32)>,
+    /// Where every part lies once it is out, and its size there.
+    homes: Vec<(Vec3, f32)>,
+    rack: Vec<Held>,
+    dish: Pose,
+    mug: Option<Pose>,
+    /// Start of a touch that may become a tap on the finished object.
+    tap: Option<Vec2>,
+    still: f32,
     sparks: Vec<Spark>,
     rng: Rng,
     time: f32,
     /// Seconds since the object works.
     pub alive: Option<f32>,
     ready: bool,
-    tool: Option<(Vec3, Vec3, Fault)>,
-    tool_seen: f32,
     pub cues: Vec<Cue>,
     pub note: Option<(Note, f32)>,
     pub hint: Option<Action>,
@@ -158,7 +184,6 @@ pub struct Bench {
     pub guide: bool,
     flash: Vec<(SlotId, f32)>,
     entrance: f32,
-    mat: (u32, u32),
     density: f32,
     ticks: i32,
     rubbed: f32,
@@ -186,7 +211,17 @@ impl Bench {
             .map(|p| {
                 let cpu = Mesh::build(&p.shape);
                 let (center, radius) = cpu.bounds();
-                Looks { cpu, gpu: vec![], center, radius }
+                let dir = Vec3::from(p.dir);
+                // The front faces up, whatever stands upright keeps standing.
+                let front = if p.kind != Kind::Part || dir.y.abs() > 0.5 { Quat::IDENTITY } else { Quat::from_rotation_x(-PI * 0.5) * Quat::from_rotation_y(-dir.x.atan2(dir.z)) };
+                let rest = Quat::from_rotation_y((p.at[0] * 7.0 + p.at[1] * 5.0).sin() * 0.16) * front;
+                let (mut lo, mut hi, mut low) = (Vec2::MAX, Vec2::MIN, f32::MAX);
+                for v in cpu.solid.iter().chain(&cpu.lit).chain(&cpu.glass) {
+                    let v = rest * Vec3::from(v.pos);
+                    let q = vec2(v.x, v.dot(UP));
+                    (lo, hi, low) = (lo.min(q), hi.max(q), low.min(v.y));
+                }
+                Looks { cpu, gpu: vec![], center, radius, rest, span: (hi - lo).max(Vec2::splat(0.1)), low }
             })
             .collect();
         let mut rng = Rng(77 + repair.level.id.len() as u32 * 31);
@@ -199,31 +234,45 @@ impl Bench {
                 let dir = if part.kind == Kind::Part { Vec3::from(part.dir) } else { Vec3::Z };
                 let spots = match i.flaw {
                     Some(Fault::Cracked) => crack(&looks[i.part], dir, &mut rng),
-                    Some(_) => dirt(&looks[i.part], dir, &mut rng),
+                    Some(Fault::Slack) => {
+                        let l = &looks[i.part];
+                        let (at, normal) = surface(l, dir, 0.0, 0.0).unwrap_or((l.center, dir));
+                        vec![Spot { a: at, b: at, normal, size: 0.2 }]
+                    }
+                    Some(f) => dirt(&looks[i.part], dir, f, &mut rng),
                     None => vec![],
                 };
                 View { pose: rest, from: rest, k: 1.0, shake: 0.0, cell: None, spots, fade: 0.0 }
             })
             .collect();
         let (pitch, yaw) = (view.0.to_radians(), view.1.to_radians());
+        let mut kinds = vec![Tool::Driver];
+        for t in repair.items.iter().filter_map(|i| i.flaw?.tool()) {
+            if !kinds.contains(&t) {
+                kinds.push(t);
+            }
+        }
+        let rack = kinds.into_iter().map(|kind| Held { kind, home: rest, pose: rest, work: None, stay: 0.0 }).collect();
+        let homes = vec![(CENTER, 1.0); repair.level.parts.len()];
         Bench {
             repair, looks, views, tools: None, grab: Grab::None, pointer: Vec2::ZERO, second: None, yaw, pitch, aim: (pitch, yaw), spin: Vec2::ZERO, zoom: 1.0,
-            idle_turn: false, locked: false,
+            idle_turn: false, tall: true, locked: false,
             cam: Camera { vp: Mat4::IDENTITY, inv: Mat4::IDENTITY, eye: Vec3::Y, w: 1.0, h: 1.0 },
-            dist: 10.0, cells: vec![], sparks: vec![], rng, time: 0.0, alive: None, ready: false, tool: None, tool_seen: 0.0,
-            cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, mat: (0, 0), density: 1.0, ticks: 0, rubbed: 0.0, grip: None,
+            dist: 10.0, homes, rack, dish: rest, mug: None, tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
+            cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None,
         }
     }
 
     /// Creates all buffers, also after the graphics context was lost.
-    pub fn attach(&mut self, gfx: &mut Gfx, theme: &Theme) {
+    pub fn attach(&mut self, gfx: &mut Gfx) {
         for l in &mut self.looks {
             l.gpu = upload(gfx, &l.cpu);
         }
         use kit::*;
         let m = |gfx: &mut Gfx, s: Vec<crate::model::Shape>| upload(gfx, &Mesh::build(&s));
-        let n = 14.0;
-        let v = |x: f32, z: f32| Vertex { pos: [x, 0.0, z], nrm: [0, 127, 0, 0], col: [255; 4], uv: [x / n * 0.5 + 0.5, z / n * 0.5 + 0.5] };
+        // Wide screens see a little more than the picture, whose border goes on there.
+        let n = REACH * 1.6;
+        let v = |x: f32, z: f32| Vertex { pos: [x, 0.0, z], nrm: [0, 127, 0, 0], col: [255; 4], uv: [x / REACH * 0.5 + 0.5, z / REACH * 0.5 + 0.5] };
         let table = [v(-n, -n), v(-n, n), v(n, n), v(-n, -n), v(n, n), v(n, -n)];
         let (r, g) = (|a: f32| 0.82 + 0.13 * (a * 3.0).sin() + 0.08 * (a * 7.0 + 1.0).sin(), 18);
         let mut blot = vec![];
@@ -238,23 +287,16 @@ impl Bench {
             .map(|(x, y): (f32, f32)| Vertex { pos: [x, y, 0.0], nrm: [0, 0, 127, 0], col: [255; 4], uv: [x * 0.3, y * 0.3] })
             .to_vec();
         self.tools = Some(Tools {
-            driver: m(gfx, vec![
-                rod(0.045, 1.0, STEEL, [0.0, 0.0, 0.5], Z), rod(0.15, 0.7, CORAL, [0.0, 0.0, 1.3], Z), rod(0.17, 0.1, CREAM, [0.0, 0.0, 0.98], Z),
-                rod(0.11, 0.1, MUSTARD, [0.0, 0.0, 1.68], Z),
-            ]),
-            cloth: m(gfx, vec![
-                blob(0.3, [1.2, 1.0, 0.35], WHITE, [0.0, 0.0, 0.1]), blob(0.2, [1.0, 1.2, 0.5], SKY, [0.12, 0.05, 0.18]), blob(0.17, [1.1, 0.8, 0.6], WHITE, [-0.14, 0.06, 0.2]),
-            ]),
-            glue: m(gfx, vec![
-                cone(0.02, 0.09, 0.3, MUSTARD, [0.0, 0.0, 0.16], Z), rod(0.18, 0.55, TEAL, [0.0, 0.0, 0.6], Z), rod(0.185, 0.2, CREAM, [0.0, 0.0, 0.6], Z), rod(0.1, 0.1, CORAL, [0.0, 0.0, 0.92], Z),
-            ]),
+            rack: self.rack.iter().map(|t| m(gfx, rack::tool(t.kind).0)).collect(),
+            dish: m(gfx, rack::dish()),
+            mug: m(gfx, rack::mug()),
+            tape: m(gfx, rack::tape()),
+            drop: m(gfx, vec![blob(1.0, [1.0, 1.0, 0.55], WHITE, O)]),
             dirt: gfx.add(&blot),
             seam: gfx.add(&seam),
             table: gfx.add(&table),
-            mat: gfx.add(&mat_mesh(theme)),
             cable: self.repair.level.parts.iter().filter(|p| p.cable.is_some()).map(|_| gfx.add(&[])).collect(),
         });
-        self.mat = (theme.mat, theme.mat_edge);
     }
 
     /// Deletes all buffers.
@@ -263,19 +305,12 @@ impl Bench {
             l.gpu.drain(..).for_each(|m| gfx.remove(m.0));
         }
         if let Some(t) = self.tools.take() {
-            for m in t.driver.into_iter().chain(t.cloth).chain(t.glue) {
+            for m in t.rack.into_iter().flatten().chain(t.dish).chain(t.mug).chain(t.tape).chain(t.drop) {
                 gfx.remove(m.0);
             }
-            for m in [t.dirt, t.seam, t.table, t.mat].into_iter().chain(t.cable) {
+            for m in [t.dirt, t.seam, t.table].into_iter().chain(t.cable) {
                 gfx.remove(m);
             }
-        }
-    }
-
-    pub fn repaint(&mut self, gfx: &mut Gfx, theme: &Theme) {
-        if let (Some(t), true) = (&self.tools, self.mat != (theme.mat, theme.mat_edge)) {
-            gfx.update(t.mat, &mat_mesh(theme));
-            self.mat = (theme.mat, theme.mat_edge);
         }
     }
 
@@ -285,52 +320,116 @@ impl Bench {
         let aspect = w / h;
         let half = (FOV.to_radians() * 0.5).tan();
         let size = self.repair.level.size;
-        let tall = aspect < 1.0;
-        let dist = if tall { (size / (half * aspect * 0.86)).max(size / (half * 0.44)) } else { size / (half * 0.74) };
+        // Wide screens have the table beside the object, all others below it.
+        let tall = aspect < 1.9;
+        let dist = if tall { (size / (half * aspect * 0.86)).max(size / (half * 0.42)) } else { size / (half * 0.76) };
         self.dist = dist;
-        // On upright screens the object sits above the tray.
-        let shift = if tall { -0.2 } else { 0.04 };
+        self.tall = tall;
+        let shift = if tall { -0.22 } else { 0.05 };
         let target = CENTER + UP * shift * dist * half;
         let eye = target + TO_EYE * dist;
         let proj = Mat4::perspective_rh_gl(FOV.to_radians(), aspect, dist * 0.3, dist * 2.5);
         let vp = proj * Mat4::look_at_rh(eye, target, UP);
         self.cam = Camera { vp, inv: vp.inverse(), eye, w, h };
 
-        let mut spots = vec![];
-        if tall {
-            for y in [-0.36, -0.52, -0.68, -0.84] {
-                for x in [0.0, -0.4, 0.4, -0.8, 0.8] {
-                    spots.push(vec2(x, y));
-                }
-            }
+        self.arrange(tall, aspect);
+    }
+
+    /// Finds a place for everything on the table.
+    fn arrange(&mut self, tall: bool, aspect: f32) {
+        let (w, h) = (self.cam.w, self.cam.h);
+        let at = |n: Vec2, y: f32| self.cam.on_plane(vec2((n.x * 0.5 + 0.5) * w, (0.5 - n.y * 0.5) * h), Vec3::Y * y, Vec3::Y);
+        // Size of one unit in screen coordinates.
+        let uy = 1.0 / ((FOV.to_radians() * 0.5).tan() * self.dist);
+        let u = vec2(uy / aspect, uy);
+        let n = self.rack.len() as f32;
+        let (strip, areas, k) = if tall {
+            let strip = Area::new(-0.97, 0.97, -0.985, -0.71);
+            let k = (strip.half.y * 2.0 / u.y / 1.72).min(strip.half.x * 2.0 / u.x / (2.0 + n * 0.42)).min(1.15);
+            // The narrower the screen, the more room is left below the object.
+            let top = if aspect < 0.56 { -0.16 } else { -0.24 };
+            (strip, vec![Area::new(-0.97, 0.97, -0.70, top)], k)
         } else {
-            let first = (0.74 / aspect + 0.13).min(0.7);
-            let columns = (((0.92 - first) * aspect / 0.34) as usize + 1).clamp(1, 3);
-            for c in 0..columns {
-                let x = if columns == 1 { (first + 0.92) * 0.5 } else { first + (0.92 - first) * c as f32 / (columns - 1) as f32 };
-                for y in [0.0, -0.33, 0.33, -0.66] {
-                    spots.push(vec2(x, y));
-                    spots.push(vec2(-x, y));
-                }
-            }
+            let first = (0.76 / aspect + 0.03).min(0.7);
+            let strip = Area::new(-0.98, -first, -0.95, 0.5);
+            let k = (strip.half.x * 2.0 / u.x / (0.3 + n * 0.44).max(1.4)).min(1.1);
+            (strip, vec![Area::new(first, 0.98, -0.95, 0.62)], k)
+        };
+
+        let start;
+        if tall {
+            let left = strip.mid.x - strip.half.x;
+            self.dish = Pose { pos: at(vec2(left + 0.6 * k * u.x, strip.mid.y), 0.0), rot: Quat::IDENTITY, scale: k };
+            start = vec2(left + 1.5 * k * u.x, strip.mid.y);
+            let mug = start.x + (n * 0.42 + 0.55) * k * u.x;
+            self.mug = (mug < 1.1).then(|| Pose { pos: at(vec2(mug.max(0.9), strip.mid.y - 0.03), 0.0), rot: Quat::from_rotation_y(0.5), scale: k * 0.95 });
+        } else {
+            self.dish = Pose { pos: at(vec2(strip.mid.x, -0.62), 0.0), rot: Quat::IDENTITY, scale: k };
+            start = vec2(strip.mid.x - (n - 1.0) * 0.22 * k * u.x, 0.08);
+            self.mug = None;
         }
-        let table = vec3(0.0, 0.35, 0.0);
-        let at = |n: Vec2| self.cam.on_plane(vec2((n.x * 0.5 + 0.5) * w, (0.5 - n.y * 0.5) * h), table, Vec3::Y);
-        let points: Vec<Vec3> = spots.iter().map(|s| at(*s)).collect();
-        self.cells = points
-            .iter()
-            .map(|p| (*p, points.iter().filter(|q| *q != p).map(|q| q.distance(*p)).fold(9.0, f32::min) * 0.5))
-            .collect();
+        for (i, t) in self.rack.iter_mut().enumerate() {
+            let length = rack::tool(t.kind).1;
+            let mid = at(start + vec2(i as f32 * 0.44 * k * u.x, 0.0), 0.17 * k);
+            let turn = Quat::from_rotation_y([0.06, -0.09, 0.05, -0.04, 0.08][i % 5]);
+            t.home = if length == 0.0 {
+                Pose { pos: at(start + vec2(i as f32 * 0.44 * k * u.x, 0.0), 0.02), rot: turn * Quat::from_rotation_x(-PI * 0.5), scale: k * 0.62 }
+            } else {
+                let rot = turn * Quat::from_rotation_y(PI);
+                Pose { pos: mid - rot * Vec3::Z * length * 0.5 * k, rot, scale: k }
+            };
+            t.pose = t.home;
+        }
+
+        let parts: Vec<usize> = (0..self.looks.len()).filter(|&i| { let p = self.repair.part(i); p.kind == Kind::Part && !p.fixed }).collect();
+        let mut s = 1.0f32;
+        loop {
+            // Small things stay big enough for a finger.
+            let scale = |i: usize| s.max(0.38 / self.looks[i].span.max_element()).min(1.2);
+            let boxes: Vec<Vec2> = parts.iter().map(|&i| (self.looks[i].span * scale(i) + 0.05) * u).collect();
+            let (mids, fits) = rack::pack(&boxes, &areas);
+            if fits || s < 0.16 {
+                for (&i, mid) in parts.iter().zip(mids) {
+                    let (l, k) = (&self.looks[i], scale(i));
+                    let up = (l.rest * l.center).y * k - l.low * k + 0.01;
+                    self.homes[i] = (at(mid, up) - l.rest * l.center * k, k);
+                }
+                break;
+            }
+            s *= 0.96;
+        }
+    }
+
+    /// The tool that is being used right now.
+    pub fn using(&self) -> Option<Tool> {
+        self.rack.iter().find(|t| t.work.is_some()).map(|t| t.kind)
     }
 
     fn object(&self) -> Pose {
         let rise = smooth(self.entrance);
         let bounce = self.alive.map_or(0.0, |t| (-t * 4.0).exp() * (t * 18.0).sin() * 0.12);
-        Pose {
+        let mut o = Pose {
             pos: CENTER + Vec3::Y * ((1.0 - rise) * 1.4 + bounce),
             rot: Quat::from_rotation_x(self.pitch) * Quat::from_rotation_y(self.yaw + (1.0 - rise) * -0.7),
             scale: self.zoom,
+        };
+        if let (Some(t), false) = (self.alive, self.locked) {
+            let ease = smooth(t * 1.2 - 0.2);
+            // Closer to the middle now that nothing else is on the table.
+            if self.tall {
+                o.pos -= UP * 0.4 * ease;
+                o.scale *= 1.0 + 0.12 * ease;
+            }
+            for (_, a) in self.repair.level.alive.iter().filter(|a| a.0 == WHOLE) {
+                match a {
+                    Alive::Bob(v) => o.pos += o.rot * Vec3::from(*v) * (t * 2.6).sin() * ease,
+                    // Shakes for a moment, then rests.
+                    Alive::Swing(v) => o.rot *= Quat::from_scaled_axis(Vec3::from(*v) * (t * 30.0).sin() * ease * (1.0 - smooth(t * 0.6 - 1.0))),
+                    _ => {}
+                }
+            }
         }
+        o
     }
 
     /// Where an item sits when it is mounted, in world coordinates.
@@ -380,18 +479,18 @@ impl Bench {
             let o = self.object();
             return Pose { pos: o.pos + o.rot * Vec3::from(c.rest) * o.scale, rot: o.rot * front_turn(part.dir.into()) * Quat::from_rotation_z(0.6), scale: o.scale };
         }
-        let (cell, room) = self.views[i].cell.and_then(|c| self.cells.get(c)).copied().unwrap_or((CENTER, 0.5));
-        // Lying in the tray with the front up.
-        let front = if part.kind == Kind::Part { Vec3::from(part.dir) } else { Vec3::Z };
-        let mut rot = Quat::from_rotation_arc(front.normalize(), vec3(0.42, 0.72, 0.5).normalize());
-        if front.y.abs() > 0.5 {
-            // Upright things are easier to recognise standing.
-            rot = Quat::from_rotation_x(-0.35);
+        if part.kind == Kind::Screw {
+            // In the dish, one layer on top of the other.
+            let c = self.views[i].cell.unwrap_or(0);
+            let (ring, layer) = (c % 6, c / 6);
+            let a = c as f32 * 2.4 + layer as f32 * 0.8;
+            let far = if ring == 0 { 0.03 } else { 0.27 - layer as f32 * 0.05 };
+            let at = vec3(a.cos() * far, 0.14 + layer as f32 * 0.1, a.sin() * far) * self.dish.scale;
+            let rot = Quat::from_rotation_y(a * 1.7) * Quat::from_rotation_x(-0.5 - 0.6 * (c as f32 * 1.3).sin().abs());
+            return Pose { pos: self.dish.pos + at, rot, scale: self.dish.scale * 1.05 };
         }
-        let rot = Quat::from_rotation_y((i as f32 * 1.7).sin() * 0.22) * rot;
-        let scale = (room * 0.92 / looks.radius).min(if part.kind == Kind::Screw { 1.5 } else { 1.1 });
-        let lift = if item.scrapped { -1.0 } else { looks.radius * scale * 0.25 };
-        Pose { pos: cell + Vec3::Y * lift - rot * looks.center * scale, rot, scale }
+        let (pos, scale) = self.homes[item.part];
+        Pose { pos: pos - Vec3::Y * if item.scrapped { 1.0 } else { 0.0 }, rot: looks.rest, scale }
     }
 
     fn seat_empty(&self, slot: SlotId) -> Pose {
@@ -447,9 +546,9 @@ impl Bench {
     }
 
     fn take_cell(&mut self, i: ItemId) {
-        if self.views[i].cell.is_none() {
+        if self.views[i].cell.is_none() && self.repair.level.parts[self.repair.items[i].part].kind == Kind::Screw {
             let used: Vec<_> = self.views.iter().filter_map(|v| v.cell).collect();
-            self.views[i].cell = Some((0..).find(|c| !used.contains(c)).unwrap().min(self.cells.len().max(1) - 1));
+            self.views[i].cell = (0..).find(|c| !used.contains(c));
         }
     }
 
@@ -471,7 +570,9 @@ impl Bench {
     fn visible(&self, i: ItemId) -> bool {
         let part = &self.repair.level.parts[self.repair.items[i].part];
         let hidden = self.repair.level.alive.iter().any(|a| a.0 == part.id && matches!(a.1, Alive::Show));
-        !hidden && self.views[i].fade < 1.0 && !self.repair.items[i].scrapped
+        // A loose cable under a closed cover would poke through it.
+        let inside = part.kind == Kind::Plug && self.repair.items[i].slot.is_none() && !self.repair.holders(self.repair.items[i].part).is_empty();
+        !hidden && !inside && self.views[i].fade < 1.0 && !self.repair.items[i].scrapped
     }
 
     /// Ray against one item: distance and the point and normal in item coordinates.
@@ -486,8 +587,29 @@ impl Bench {
         self.looks[self.repair.items[i].part].cpu.hit(from, dir).map(|h| (h.0 * pose.scale, h.1))
     }
 
+    /// A screw that is not in its hole.
+    fn loose_screw(&self, i: ItemId) -> bool {
+        self.repair.items[i].slot.is_none() && self.repair.part(self.repair.items[i].part).kind == Kind::Screw
+    }
+
+    /// The most useful screw in the dish, if the finger is there.
+    fn from_dish(&self, px: Vec2) -> Option<ItemId> {
+        let at = self.cam.on_plane(px, self.dish.pos + Vec3::Y * 0.12, Vec3::Y);
+        if at.distance(self.dish.pos) > rack::DISH * self.dish.scale * 1.12 {
+            return None;
+        }
+        let all = || (0..self.views.len()).filter(|&i| self.loose_screw(i));
+        let wanted = match self.hint { Some(Action::Install(i, _)) if self.loose_screw(i) => Some(i), _ => None };
+        wanted.or_else(|| all().find(|&i| self.repair.open_for(i).into_iter().any(|s| self.facing(s) && self.repair.check_install(i, s).is_ok())))
+            .or_else(|| all().find(|&i| self.repair.open_for(i).into_iter().any(|s| self.repair.check_install(i, s).is_ok())))
+            .or_else(|| all().next())
+    }
+
     fn pick(&self, px: Vec2) -> Option<ItemId> {
-        let hits: Vec<(f32, ItemId)> = (0..self.views.len()).filter(|&i| self.visible(i)).filter_map(|i| Some((self.hit(i, px)?.0, i))).collect();
+        if let Some(i) = self.from_dish(px) {
+            return Some(i);
+        }
+        let hits: Vec<(f32, ItemId)> = (0..self.views.len()).filter(|&i| self.visible(i) && !self.loose_screw(i)).filter_map(|i| Some((self.hit(i, px)?.0, i))).collect();
         let first = hits.iter().copied().min_by(|a, b| a.0.total_cmp(&b.0));
         // Small things win if they are close to the finger.
         let direct = first.is_some_and(|f| self.repair.items[f.1].slot.is_some_and(|s| !self.repair.part(s).fixed && self.repair.check_remove(s).is_ok()));
@@ -495,7 +617,7 @@ impl Bench {
         let small = (0..self.views.len())
             .filter(|&i| {
                 let it = &self.repair.items[i];
-                self.visible(i) && match it.slot {
+                self.visible(i) && !self.loose_screw(i) && match it.slot {
                     Some(s) => self.repair.part(s).kind != Kind::Part && self.repair.check_remove(s).is_ok() && self.facing(s),
                     None => true,
                 }
@@ -514,7 +636,9 @@ impl Bench {
         self.pointer = px;
         self.spin = Vec2::ZERO;
         self.aim = (self.pitch, self.yaw);
+        self.still = 0.0;
         if self.locked || self.alive.is_some() {
+            self.tap = Some(px);
             self.grab = Grab::Turn;
             return;
         }
@@ -529,7 +653,7 @@ impl Bench {
             part.kind == Kind::Screw && self.repair.slots[s].item.is_some() && self.repair.check_remove(s).is_ok() && self.facing(s)
                 && self.cam.project(self.seat(s).pos).distance(px) < 13.0 * self.density
         });
-        if let Some(i) = self.pick_spot(px).filter(|_| !on_screw) {
+        if let Some(i) = self.pick_spot(px).filter(|&i| !on_screw || self.hint == Some(Action::Rub(i))) {
             self.grab = Grab::Rub { item: i };
             self.moved(px);
             return;
@@ -587,6 +711,9 @@ impl Bench {
                 }
             }
             Grab::Turn => {
+                if self.tap.is_some_and(|t| t.distance(px) > 8.0 * self.density) {
+                    self.tap = None;
+                }
                 let k = 0.0075 / self.density;
                 self.yaw += step.x * k;
                 self.pitch = (self.pitch + step.y * k).clamp(-2.6, 1.0);
@@ -606,8 +733,32 @@ impl Bench {
                     self.rub(item, before.lerp(px, k), step.length() * 0.5);
                 }
             }
-            Grab::Drag { .. } => {}
+            Grab::Drag { item, .. } => self.swap_screw(item),
         }
+    }
+
+    /// Screws of different sizes lie in one dish: the hand always has the one for the nearest hole.
+    fn swap_screw(&mut self, held: ItemId) {
+        if !self.loose_screw(held) {
+            return;
+        }
+        let near = (0..self.repair.slots.len())
+            .filter(|&s| self.repair.part(s).kind == Kind::Screw && self.repair.slots[s].item.is_none() && self.facing(s))
+            .min_by(|a, b| self.reach_of(*a).total_cmp(&self.reach_of(*b)));
+        let Some(s) = near.filter(|&s| !self.repair.fits(held, s) && self.reach_of(s) < 60.0 * self.density) else { return };
+        let other = (0..self.views.len()).find(|&i| i != held && self.loose_screw(i) && self.repair.fits(i, s) && self.repair.check_install(i, s).is_ok());
+        if let Some(i) = other {
+            (self.views[i].pose, self.views[held].pose) = (self.views[held].pose, self.views[i].pose);
+            (self.views[i].cell, self.views[held].cell) = (self.views[held].cell, self.views[i].cell);
+            self.go(i);
+            self.go(held);
+            self.grab = Grab::Drag { item: i, from: None };
+        }
+    }
+
+    /// Distance in pixels between the held thing and a place.
+    fn reach_of(&self, s: SlotId) -> f32 {
+        self.cam.project(self.seat_empty(s).pos).distance(self.pointer - vec2(0.0, 34.0 * self.density))
     }
 
     /// Distance in pixels from the finger to a spot, and how far away it still counts.
@@ -640,7 +791,7 @@ impl Bench {
                 });
                 // Behind the rim of the body it still counts, behind a loose part it does not.
                 let direct = || self.pick(px).is_none_or(|p| p == i || self.repair.items[p].slot.is_some_and(|s| self.repair.part(s).fixed));
-                if open || direct() {
+                if open || self.hint == Some(Action::Rub(i)) || direct() {
                     best = Some((d, i));
                 }
             }
@@ -650,41 +801,44 @@ impl Bench {
             self.pick(px).filter(|&p| p != i).and_then(|p| self.repair.items[p].slot)
                 .is_some_and(|s| !self.repair.part(s).fixed && self.repair.check_remove(s).is_ok())
         };
-        best.map(|b| b.1).filter(|&i| !other(i))
+        // What the hint asks for always works.
+        best.map(|b| b.1).filter(|&i| self.hint == Some(Action::Rub(i)) || !other(i))
     }
 
     fn rub(&mut self, i: ItemId, px: Vec2, moved: f32) {
         let flaw = self.repair.items[i].flaw.unwrap_or(Fault::Dirty);
         let pose = self.views[i].pose;
+        let hold = flaw.hold();
         let mut near: Option<(f32, usize)> = None;
         for k in 0..self.views[i].spots.len() {
             let (d, reach) = self.spot_distance(i, k, px);
-            if near.is_none_or(|n| d < n.0) {
+            let done = self.repair.items[i].spots[k];
+            if done < 1.0 && near.is_none_or(|n| d < n.0) {
                 near = Some((d, k));
             }
-            let done = self.repair.items[i].spots[k];
-            if d < reach && done < 1.0 {
-                let gain = moved / self.density / if flaw == Fault::Cracked { 30.0 } else { 80.0 };
-                let now = (done + gain).min(1.0);
-                self.repair.items[i].spots[k] = now;
-                if now >= 1.0 {
-                    let count = self.repair.items[i].spots.iter().filter(|s| **s >= 1.0).count() as u32;
-                    self.cues.push(Cue::Spot(count));
-                    let s = &self.views[i].spots[k];
-                    let at = pose.pos + pose.rot * (s.a + s.b) * 0.5 * pose.scale;
-                    self.burst(at, 3, if flaw == Fault::Cracked { 0xF2C14E } else { 0xFFFFFF });
-                }
+            if hold.is_none() && d < reach && done < 1.0 {
+                let gain = moved / self.density / if flaw == Fault::Cracked { 36.0 } else { 80.0 };
+                self.treat(i, k, gain);
             }
         }
         if let Some((_, k)) = near {
-            // The tool follows the finger on the surface, or stays at the nearest spot.
             let s = &self.views[i].spots[k];
-            let p = self.hit(i, px).map_or((s.a + s.b) * 0.5, |h| h.1);
-            self.tool = Some((pose.pos + pose.rot * p * pose.scale, pose.rot * s.normal, flaw));
-            self.tool_seen = 0.25;
+            let normal = pose.rot * s.normal;
+            // Held tools stay at the spot, the others follow the finger on the surface.
+            let p = if hold.is_some() { s.a } else { self.hit(i, px).map_or((s.a + s.b) * 0.5, |h| h.1) };
+            let done = self.repair.items[i].spots[k];
+            let lean = (normal + TO_EYE * 0.8 + vec3(0.8, 0.0, 0.0)).normalize();
+            let (rot, off) = match flaw {
+                Fault::Dirty => (front_turn(normal) * Quat::from_rotation_z((self.time * 9.0).sin() * 0.3), 0.01),
+                Fault::Slack => (front_turn((normal + vec3(0.12, 0.1, 0.0)).normalize()) * Quat::from_rotation_z(-done * TAU * 5.0), -0.05),
+                Fault::Dry => (front_turn(lean), 0.1),
+                _ => (front_turn(lean), 0.02),
+            };
+            let scale = if flaw == Fault::Dirty { 0.62 } else { 0.95 };
+            self.take_up(flaw.tool().expect("tool"), Pose { pos: pose.pos + pose.rot * p * pose.scale + normal * off, rot, scale });
         }
         self.rubbed += moved / self.density;
-        if self.rubbed > 45.0 {
+        if self.rubbed > 45.0 && hold.is_none() {
             self.rubbed = 0.0;
             self.cues.push(if flaw == Fault::Cracked { Cue::Glue } else { Cue::Rub });
         }
@@ -694,7 +848,53 @@ impl Bench {
             self.burst(at, 12, 0xF2C14E);
             self.hint = None;
             self.grab = Grab::Turn;
-            self.tool_seen = 0.0;
+        }
+    }
+
+    /// Goes on with one spot.
+    fn treat(&mut self, i: ItemId, k: usize, gain: f32) {
+        let done = &mut self.repair.items[i].spots[k];
+        *done = (*done + gain).min(1.0);
+        if *done >= 1.0 {
+            let count = self.repair.items[i].spots.iter().filter(|s| **s >= 1.0).count() as u32;
+            self.cues.push(Cue::Spot(count));
+            let (s, pose) = (&self.views[i].spots[k], self.views[i].pose);
+            let at = pose.pos + pose.rot * (s.a + s.b) * 0.5 * pose.scale;
+            let gold = matches!(self.repair.items[i].flaw, Some(Fault::Cracked | Fault::Dry));
+            self.burst(at, 3, if gold { 0xF2C14E } else { 0xFFFFFF });
+        }
+    }
+
+    /// Oil, solder and the pencil work while the finger rests on the place.
+    fn hold_tool(&mut self, i: ItemId, dt: f32) {
+        let Some(seconds) = self.repair.items[i].flaw.and_then(Fault::hold) else { return };
+        let open = (0..self.views[i].spots.len()).filter(|&k| self.repair.items[i].spots[k] < 1.0);
+        let near = open.map(|k| (self.spot_distance(i, k, self.pointer), k)).filter(|(d, _)| d.0 < d.1 * 1.6).min_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
+        if let Some((_, k)) = near {
+            self.rubbed -= dt;
+            if self.rubbed < 0.0 {
+                let (cue, wait) = match self.repair.items[i].flaw {
+                    Some(Fault::Dry) => (Cue::Oil, 0.5),
+                    Some(Fault::Joint) => (Cue::Solder, 0.35),
+                    _ => (Cue::Wind, 0.16),
+                };
+                self.cues.push(cue);
+                self.rubbed = wait;
+                if cue == Cue::Solder {
+                    let (s, pose) = (&self.views[i].spots[k], self.views[i].pose);
+                    let at = pose.pos + pose.rot * s.a * pose.scale;
+                    self.burst(at, 1, 0xE9E4EC);
+                }
+            }
+            self.treat(i, k, dt / seconds);
+        }
+        self.rub(i, self.pointer, 0.0);
+    }
+
+    fn take_up(&mut self, kind: Tool, at: Pose) {
+        if let Some(t) = self.rack.iter_mut().find(|t| t.kind == kind) {
+            t.work = Some(at);
+            t.stay = 0.45;
         }
     }
 
@@ -729,9 +929,18 @@ impl Bench {
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::Maybe { item, .. } => self.tapped(item),
             Grab::Drag { item, from } => self.dropped(item, from),
-            Grab::Turn => self.aim = (self.pitch, self.yaw),
+            Grab::Turn => {
+                self.aim = (self.pitch, self.yaw);
+                if self.tap.take().is_some_and(|t| t.distance(self.pointer) < 8.0 * self.density) && self.alive.is_some_and(|t| t > 1.0) && !self.locked
+                    && self.pick(self.pointer).is_some()
+                {
+                    self.alive = Some(0.0);
+                    self.cues.push(Cue::Voice(self.repair.level.voice));
+                }
+            }
             _ => {}
         }
+        self.still = 0.0;
     }
 
     /// The system took the finger away, or a second one arrived.
@@ -822,6 +1031,8 @@ impl Bench {
         self.alive = Some(0.0);
         self.ready = false;
         self.hint = None;
+        self.zoom = 1.0;
+        self.still = 0.0;
         self.cues.push(Cue::Voice(self.repair.level.voice));
         self.cues.push(Cue::Win);
         let (pitch, yaw) = (self.repair.level.view.0.to_radians(), self.repair.level.view.1.to_radians());
@@ -844,10 +1055,16 @@ impl Bench {
         self.idle_turn = true;
     }
 
+    /// A finished object that works and can be looked at.
+    pub fn play_again(&mut self) {
+        self.alive = Some(0.0);
+        self.cues.push(Cue::Voice(self.repair.level.voice));
+    }
+
     fn burst(&mut self, pos: Vec3, n: usize, color: u32) {
         for _ in 0..n {
             let d = vec3(self.rng.range(-1.0, 1.0), self.rng.range(0.2, 1.4), self.rng.range(-1.0, 1.0));
-            self.sparks.push(Spark { pos, vel: d * self.rng.range(1.0, 2.4), life: self.rng.range(0.6, 1.0), color });
+            self.sparks.push(Spark { pos, vel: d * self.rng.range(1.0, 2.4), life: self.rng.range(0.6, 1.0), color, note: false });
         }
     }
 
@@ -899,7 +1116,7 @@ impl Bench {
         let pose = self.views[i].pose;
         let touches = |v: Vec3| self.pick(self.cam.project(pose.pos + pose.rot * v * pose.scale)) == Some(i);
         let all: Vec<&[Vertex]> = looks.cpu.solid.chunks(3).chain(looks.cpu.glass.chunks(3)).collect();
-        let step = (all.len() / 60).max(1);
+        let step = (all.len() / 160).max(1);
         let middles = all.iter().step_by(step).map(|t| (Vec3::from(t[0].pos) + Vec3::from(t[1].pos) + Vec3::from(t[2].pos)) / 3.0);
         std::iter::once(looks.center).chain(middles).find(|v| touches(*v)).unwrap_or(looks.center)
     }
@@ -920,12 +1137,14 @@ impl Bench {
                 let k = self.repair.items[i].spots.iter().position(|s| *s < 1.0)?;
                 let (s, p) = (&self.views[i].spots[k], self.views[i].pose);
                 let at = |v: Vec3| self.cam.project(p.pos + p.rot * v * p.scale);
-                if s.a == s.b { let c = at(s.a); (c - vec2(11.0, 0.0) * self.density, c + vec2(11.0, 0.0) * self.density) } else { (at(s.a), at(s.b)) }
+                if s.a == s.b { let c = at(s.a); if self.repair.items[i].flaw.is_some_and(|f| f.hold().is_some()) { (c, c) } else { (c - vec2(11.0, 0.0) * self.density, c + vec2(11.0, 0.0) * self.density) } } else { (at(s.a), at(s.b)) }
             }
             Action::Remove(s) if self.repair.part(s).kind == Kind::Screw => { let p = seat(s); (p, p) }
             Action::Remove(s) => {
+                // Over to where it will lie on the table.
                 let p = of(self.repair.slots[s].item?);
-                (p, p + vec2(0.0, 110.0) * self.density)
+                let home = self.cam.project(self.homes[s].0 + self.looks[s].rest * self.looks[s].center * self.homes[s].1);
+                (p, if self.repair.part(s).kind == Kind::Part { home } else { p + vec2(0.0, 110.0) * self.density })
             }
             Action::Install(i, s) => (of(i), seat(s)),
             Action::Tighten(s) => { let p = seat(s); (p, p) }
@@ -946,9 +1165,15 @@ impl Bench {
         if let Some(t) = &mut self.alive {
             *t += dt;
         }
-        if self.idle_turn && self.grab == Grab::None {
+        self.still += dt;
+        let showing = self.alive.is_some() && !self.locked && self.still > 3.0;
+        if (self.idle_turn || showing) && self.grab == Grab::None {
             self.yaw += dt * 0.25;
             self.aim.1 = self.yaw;
+        }
+        self.sing(dt);
+        if let Grab::Rub { item } = self.grab {
+            self.hold_tool(item, dt);
         }
         if self.grab == Grab::None || matches!(self.grab, Grab::Drag { .. }) {
             if self.spin.length() > 0.02 {
@@ -972,8 +1197,16 @@ impl Bench {
         }
         if let Grab::Screw { slot, tighten, angle } = self.grab {
             self.grab = Grab::Screw { slot, tighten, angle: angle + dt };
-            self.turn_screw(slot, tighten, dt * 1.7);
+            let p = self.seat(slot);
+            let dir = self.object().rot * Vec3::from(self.repair.part(slot).dir);
+            let turn = front_turn(dir) * Quat::from_rotation_z(self.repair.slots[slot].tight * -14.0);
+            self.take_up(Tool::Driver, Pose { pos: p.pos + dir * 0.05, rot: turn, scale: 0.95 });
+            // The screw waits until the screwdriver is there.
+            if angle > 0.12 {
+                self.turn_screw(slot, tighten, dt * 1.2);
+            }
         }
+        busy |= self.move_tools(dt);
         for i in 0..self.views.len() {
             if !self.repair.items[i].scrapped && self.repair.items[i].slot.is_none() && self.views[i].cell.is_none()
                 && self.repair.part(self.repair.items[i].part).kind != Kind::Plug && self.grab != (Grab::Drag { item: i, from: None })
@@ -1004,14 +1237,13 @@ impl Bench {
             }
         }
         for s in &mut self.sparks {
-            s.life -= dt * 1.3;
-            s.vel.y -= dt * 5.0;
+            s.life -= dt * if s.note { 0.5 } else { 1.3 };
+            s.vel.y -= dt * if s.note { 0.0 } else { 5.0 };
             s.pos += s.vel * dt;
         }
         self.sparks.retain(|s| s.life > 0.0);
         self.flash.iter_mut().for_each(|f| f.1 -= dt * 0.7);
         self.flash.retain(|f| f.1 > 0.0);
-        self.tool_seen -= dt;
         if let Some(n) = &mut self.note {
             n.1 -= dt;
             busy = true;
@@ -1051,12 +1283,53 @@ impl Bench {
         busy || !self.flash.is_empty()
     }
 
+    /// Tools fly to the work and lie down again when they are not needed any more.
+    fn move_tools(&mut self, dt: f32) -> bool {
+        let mut busy = false;
+        for t in &mut self.rack {
+            t.stay -= dt;
+            if t.stay < 0.0 && t.work.take().is_some() {
+                self.cues.push(Cue::Tool);
+            }
+            let (goal, speed) = match t.work { Some(w) => (w, 17.0), None => (t.home, 6.5) };
+            let far = t.pose.pos.distance(goal.pos);
+            if far < 0.004 && t.work.is_none() {
+                t.pose = t.home;
+                continue;
+            }
+            busy = true;
+            let k = 1.0 - (-dt * speed).exp();
+            // A little arc on the way home, so that it does not go through anything.
+            let over = if t.work.is_none() { TO_EYE * (far * 0.35).min(0.8) } else { Vec3::ZERO };
+            t.pose = t.pose.mix(&Pose { pos: goal.pos + over, ..goal }, k);
+        }
+        busy
+    }
+
+    /// Notes rise from things that play music, and long sounds start again.
+    fn sing(&mut self, dt: f32) {
+        let Some(t) = self.alive.filter(|_| !self.locked) else { return };
+        let before = t - dt;
+        let voice = self.repair.level.voice;
+        let long = matches!(voice, Voice::Song | Voice::MusicBox | Voice::Radio | Voice::Tick | Voice::Whirr);
+        if long && t > 1.0 && (t / 3.0).floor() > (before / 3.0).floor() {
+            self.cues.push(Cue::Voice(voice));
+        }
+        if matches!(voice, Voice::Song | Voice::MusicBox | Voice::Radio | Voice::Arcade) && (t / 0.45).floor() > (before.max(0.0) / 0.45).floor() {
+            let pos = CENTER + UP * self.repair.level.size * 0.5 + vec3(self.rng.range(-0.9, 0.9), 0.4, 0.0);
+            let color = [0xF2C14E, 0xE2725B, 0x3F9490, 0xFFF8EA][self.rng.below(4)];
+            let vel = UP * self.rng.range(0.7, 1.1) + Vec3::X * self.rng.range(-0.25, 0.25);
+            self.sparks.push(Spark { pos, vel, life: 1.0, color, note: true });
+        }
+    }
+
     pub fn ready(&self) -> bool {
         self.ready
     }
 
     pub fn light(theme: &Theme) -> Light {
-        Light { sun: theme.sun.normalize(), sun_color: rgb(theme.sun_color) * theme.sun_power, above: rgb(theme.above) * 0.68, below: rgb(theme.below) * 0.62 }
+        Light { sun: theme.sun.normalize(), sun_color: rgb(theme.sun_color) * theme.sun_power, above: rgb(theme.above) * 0.68, below: rgb(theme.below) * 0.62,
+            shade: (rgb(theme.shade) / rgb(theme.lit())).lerp(Vec3::ONE, 0.12) }
     }
 
     fn item_draws(&self, i: ItemId, out: &mut Vec<Draw>) {
@@ -1109,6 +1382,32 @@ impl Bench {
                     d.glow = 0.25;
                     out.push(d);
                 }
+            } else if item.flaw == Some(Fault::Slack) {
+                if *done < 1.0 {
+                    let covered = item.slot.is_some_and(|s| !self.repair.holders(s).is_empty());
+                    let size = if covered { 0.55 } else { 1.0 } * (1.0 - done);
+                    let m = model * Mat4::from_scale_rotation_translation(Vec3::splat(size.max(0.01)), turn * Quat::from_rotation_z(-done * 9.0), s.a + s.normal * 0.02);
+                    out.extend(t.tape.iter().map(|&(id, pass)| Draw::new(id, m, pass)));
+                }
+            } else if matches!(item.flaw, Some(Fault::Joint | Fault::Dry)) {
+                let joint = item.flaw == Some(Fault::Joint);
+                if *done < 1.0 {
+                    let m = model * Mat4::from_scale_rotation_translation(Vec3::splat(s.size * 1.5), turn * Quat::from_rotation_z(s.a.y * 7.0), s.a + s.normal * 0.015);
+                    let mut d = Draw::new(t.dirt, m, Pass::Glass);
+                    d.tint = if joint { Vec4::new(0.4, 0.4, 0.5, 1.0 - done * 0.7) } else { Vec4::new(1.7, 0.95, 0.5, 1.0 - done * 0.9) };
+                    out.push(d);
+                }
+                // A silver drop of solder or a golden one of oil.
+                let size = s.size * if joint { 0.35 + 0.4 * done } else { 0.6 * done };
+                if joint || *done > 0.0 {
+                    let m = model * Mat4::from_scale_rotation_translation(Vec3::splat(size), turn, s.a + s.normal * 0.01);
+                    for &(id, _) in &t.drop {
+                        let mut d = Draw::new(id, m, if joint { Pass::Solid } else { Pass::Glass });
+                        d.tint = if !joint { Vec4::new(1.0, 0.72, 0.25, 0.75) } else if *done < 1.0 { Vec4::new(0.55, 0.42, 0.38, 1.0) } else { Vec4::new(0.88, 0.92, 0.96, 1.0) };
+                        d.glow = if joint && *done > 0.0 && *done < 1.0 { 0.9 } else { 0.0 };
+                        out.push(d);
+                    }
+                }
             } else if *done < 1.0 {
                 for (k, size) in [(0.0, 1.0), (2.1, 0.7)] {
                     let off = turn * (Vec2::from_angle(k * 1.9 + s.a.x * 9.0) * s.size * 0.4 * f32::from(k > 0.0)).extend(0.014 + k * 0.001);
@@ -1141,30 +1440,29 @@ impl Bench {
         }
         let table = self.tools.as_ref().map(|t| t.table);
         if let Some(t) = &self.tools {
-            draws.push(Draw { shadow: false, ..Draw::new(t.mat, Mat4::IDENTITY, Pass::Solid) });
+            if !self.idle_turn {
+                // Everything is put away when the work is done.
+                let away = UP * -4.0 * self.alive.map_or(0.0, |t| smooth(t - 0.3));
+                let mut lay = |mesh: &[(MeshId, Pass)], p: &Pose| draws.extend(mesh.iter().map(|&(id, pass)| Draw::new(id, Mat4::from_translation(away) * p.matrix(), pass)));
+                lay(&t.dish, &self.dish);
+                if let Some(m) = &self.mug {
+                    lay(&t.mug, m);
+                }
+                for (mesh, tool) in t.rack.iter().zip(&self.rack) {
+                    lay(mesh, &tool.pose);
+                }
+            }
             let cables = self.repair.level.parts.iter().enumerate().filter_map(|(i, p)| Some((i, p.cable?)));
             for ((i, c), mesh) in cables.zip(&t.cable) {
+                if !self.visible(i) {
+                    continue;
+                }
                 let (o, v) = (self.object(), self.views[i].pose);
                 let end = v.pos - v.rot * vec3(0.0, 0.0, -0.12);
                 let start = o.pos + o.rot * Vec3::from(c.from) * o.scale;
                 let out = o.rot * Vec3::from(self.repair.level.parts[i].dir);
                 gfx.update(*mesh, &cable(start, end, out * 0.12, c.color));
                 draws.push(Draw::new(*mesh, Mat4::IDENTITY, Pass::Solid));
-            }
-            if let Grab::Screw { slot, angle, .. } = self.grab {
-                let p = self.seat(slot);
-                let part = self.repair.part(slot);
-                let dir = self.object().rot * Vec3::from(part.dir);
-                let come = smooth(angle * 8.0);
-                let turn = front_turn(dir) * Quat::from_rotation_z(self.repair.slots[slot].tight * -14.0);
-                let m = Mat4::from_scale_rotation_translation(Vec3::splat(0.95), turn, p.pos + dir * (0.05 + (1.0 - come) * 0.8));
-                draws.extend(t.driver.iter().map(|&(id, pass)| Draw::new(id, m, pass)));
-            }
-            if let (Some((at, n, flaw)), true) = (self.tool, self.tool_seen > 0.0) {
-                let (mesh, tilt) = if flaw == Fault::Cracked { (&t.glue, (n + TO_EYE + vec3(0.7, 0.0, 0.0)).normalize()) } else { (&t.cloth, n) };
-                let wiggle = if flaw == Fault::Cracked { 0.0 } else { (self.time * 9.0).sin() * 0.3 };
-                let m = Mat4::from_rotation_translation(front_turn(tilt) * Quat::from_rotation_z(wiggle), at + n * 0.03);
-                draws.extend(mesh.iter().map(|&(id, pass)| Draw::new(id, m, pass)));
             }
         }
         let radius = (self.dist * 0.42).max(4.0);
@@ -1174,11 +1472,36 @@ impl Bench {
     pub fn draw_sparks(&self, c: &mut Canvas) {
         for s in &self.sparks {
             let p = self.cam.project(s.pos) / c.s;
+            if s.note {
+                let a = (s.life * 2.0).min(1.0) * ((1.0 - s.life) * 8.0).min(1.0);
+                c.oval(p, vec2(6.5, 5.0), -0.3, s.color, a);
+                c.line(p + vec2(5.0, -1.0), p + vec2(5.0, -21.0), 2.6, s.color, a);
+                c.line(p + vec2(5.0, -21.0), p + vec2(12.0, -15.0), 3.4, s.color, a);
+                continue;
+            }
             c.circle(p, 1.0 + 3.4 * s.life, s.color, s.life.min(1.0));
         }
     }
 
     /// Draws of the finished object alone, for its picture on the shelf.
+    /// Draws something standing on the table, for the icon. `view` is the point to look at: its height and depth.
+    pub fn scene(&self, level: &Level, gfx: &mut Gfx, theme: &Theme, size: (i32, i32)) {
+        let Some(t) = &self.tools else { return };
+        let look = vec3(0.0, level.view.0, level.view.1);
+        let dist = level.size / (FOV.to_radians() * 0.5).tan();
+        let eye = look + TO_EYE * dist;
+        let vp = Mat4::perspective_rh_gl(FOV.to_radians(), size.0 as f32 / size.1 as f32, 1.0, 60.0) * Mat4::look_at_rh(eye, look, UP);
+        let table = Some(t.table);
+        let mut draws = vec![];
+        for p in &level.parts {
+            for (mesh, pass) in upload(gfx, &Mesh::build(&p.shape)) {
+                draws.push(Draw::new(mesh, Mat4::from_translation(p.at.into()), pass));
+            }
+        }
+        gfx.scene(size, vp, eye, &Self::light(theme), table, &draws, look, level.size * 1.6);
+        draws.iter().for_each(|d| gfx.remove(d.mesh));
+    }
+
     pub fn portrait(level: Level, gfx: &mut Gfx, theme: &Theme, id: usize) {
         let (pitch, yaw, size) = (level.view.0.to_radians(), level.view.1.to_radians(), level.size);
         let rot = Mat4::from_rotation_x(pitch) * Mat4::from_rotation_y(yaw);
@@ -1211,18 +1534,6 @@ fn upload(gfx: &mut Gfx, m: &Mesh) -> Vec<(MeshId, Pass)> {
         .collect()
 }
 
-fn mat_mesh(t: &Theme) -> Vec<Vertex> {
-    use kit::*;
-    let mut s = vec![rod(2.5, 0.08, t.mat, [0.0, 0.04, 0.0], Y)];
-    for i in 0..44 {
-        let a = i as f32 / 44.0 * TAU;
-        s.push(block(0.2, 0.02, 0.045, t.mat_edge, [a.cos() * 2.3, 0.085, a.sin() * 2.3]).turned(0.0, -a.to_degrees() + 90.0, 0.0));
-    }
-    let m = Mesh::build(&s);
-    debug_assert!(s.iter().all(|s| s.finish == Finish::Solid));
-    m.solid
-}
-
 /// Sends a ray onto the front of a part.
 fn surface(l: &Looks, dir: Vec3, x: f32, y: f32) -> Option<(Vec3, Vec3)> {
     let side = if dir.y.abs() > 0.8 { Vec3::X } else { Vec3::Y.cross(dir).normalize_or(Vec3::X) };
@@ -1232,11 +1543,13 @@ fn surface(l: &Looks, dir: Vec3, x: f32, y: f32) -> Option<(Vec3, Vec3)> {
     (n.dot(dir) > 0.55).then_some((p, n))
 }
 
-fn dirt(l: &Looks, dir: Vec3, rng: &mut Rng) -> Vec<Spot> {
+fn dirt(l: &Looks, dir: Vec3, fault: Fault, rng: &mut Rng) -> Vec<Spot> {
+    let count = fault.spots();
+    let size = |r: f32| if fault == Fault::Dirty { l.radius * r } else { (l.radius * 0.16).clamp(0.05, 0.1) };
     let mut out: Vec<Spot> = vec![];
     let mut gap = 0.42;
     for tries in 0..400 {
-        if out.len() == SPOTS {
+        if out.len() == count {
             break;
         }
         if tries % 40 == 39 {
@@ -1244,17 +1557,18 @@ fn dirt(l: &Looks, dir: Vec3, rng: &mut Rng) -> Vec<Spot> {
         }
         if let Some((p, normal)) = surface(l, dir, rng.range(-0.9, 0.9), rng.range(-0.9, 0.9)) {
             if out.iter().all(|s| s.a.distance(p) > gap * l.radius) {
-                out.push(Spot { a: p, b: p, normal, size: l.radius * rng.range(0.2, 0.28) });
+                out.push(Spot { a: p, b: p, normal, size: size(rng.range(0.2, 0.28)) });
             }
         }
     }
-    while out.len() < SPOTS {
-        out.push(Spot { a: l.center + dir * l.radius, b: l.center + dir * l.radius, normal: dir, size: l.radius * 0.3 });
+    while out.len() < count {
+        out.push(Spot { a: l.center + dir * l.radius, b: l.center + dir * l.radius, normal: dir, size: size(0.3) });
     }
     out
 }
 
 fn crack(l: &Looks, dir: Vec3, rng: &mut Rng) -> Vec<Spot> {
+    const SPOTS: usize = 6;
     // Tries lines at different heights and angles until one stays on the surface.
     let mut best: Vec<(Vec3, Vec3)> = vec![];
     for _ in 0..60 {

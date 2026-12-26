@@ -343,6 +343,11 @@ impl Canvas {
         (false, mine && inside && p.down)
     }
 
+    /// Nothing reacts to a finger while this is on.
+    pub fn block(&mut self, on: bool) {
+        self.claimed = on;
+    }
+
     /// Forgets the held button, for example when a list starts to scroll.
     pub fn let_go(&mut self) {
         self.hot = None;

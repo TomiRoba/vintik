@@ -37,6 +37,8 @@ pub struct Light {
     pub sun_color: Vec3,
     pub above: Vec3,
     pub below: Vec3,
+    /// Colour of shadows on the table.
+    pub shade: Vec3,
 }
 
 #[repr(C)]
@@ -78,6 +80,7 @@ pub const PICTURE: i32 = 512;
 pub struct Gfx {
     gl: glow::Context,
     mesh: Program,
+    ground: Program,
     caster: Program,
     flat: Program,
     image: Program,
@@ -106,7 +109,8 @@ impl Gfx {
         let table = texture(&gl, theme::TABLE as i32, glow::RGB, None, false)?;
         let atlas = texture(&gl, ATLAS as i32, glow::ALPHA, Some(&vec![0; ATLAS * ATLAS]), false)?;
         let mut g = Gfx {
-            mesh: mesh_program(&gl, highp && shadow_size > 0, soft)?,
+            mesh: mesh_program(&gl, highp && shadow_size > 0, soft, "")?,
+            ground: mesh_program(&gl, highp && shadow_size > 0, soft, "#define GROUND\n")?,
             caster: program(&gl, CASTER_VS, CASTER_FS)?,
             flat: program(&gl, FLAT_VS, FLAT_FS)?,
             image: program(&gl, FLAT_VS, IMAGE_FS)?,
@@ -131,9 +135,11 @@ impl Gfx {
         }
         (self.shadow_size, self.soft) = (size, soft);
         unsafe {
-            if let Ok(p) = mesh_program(&self.gl, self.highp && size > 0, soft) {
-                self.gl.delete_program(self.mesh.id);
-                self.mesh = p;
+            for (old, extra) in [(&mut self.mesh, ""), (&mut self.ground, "#define GROUND\n")] {
+                if let Ok(p) = mesh_program(&self.gl, self.highp && size > 0, soft, extra) {
+                    self.gl.delete_program(old.id);
+                    *old = p;
+                }
             }
             self.make_shadow();
         }
@@ -275,19 +281,22 @@ impl Gfx {
             gl.clear_color(0.2, 0.2, 0.25, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             if let Some(t) = table {
-                // The picture already contains the light, so the shading of a lit table is divided out.
-                let lit = light.above + light.sun_color * light.sun.y;
-                let mut d = Draw::new(t, Mat4::IDENTITY, Pass::Solid);
-                d.tint = (Vec3::ONE / lit).extend(1.0);
-                self.setup(vp, eye, light, lp, self.table);
-                self.one(&d);
+                // The picture already contains the light, only shadows are added.
+                self.setup(&self.ground, vp, eye, light, lp, self.table);
+                self.gl.uniform_3_f32(self.ground.at("uShade"), light.shade.x, light.shade.y, light.shade.z);
+                self.gl.active_texture(glow::TEXTURE2);
+                self.gl.bind_texture(glow::TEXTURE_2D, Some(self.brush));
+                self.gl.uniform_1_i32(self.ground.at("uBrush"), 2);
+                self.gl.active_texture(glow::TEXTURE0);
+                Self::one(&self.gl, &self.ground, &self.buffers, &Draw::new(t, Mat4::IDENTITY, Pass::Solid));
+                self.calls += 1;
             }
             self.meshes(vp, eye, light, lp, draws);
         }
     }
 
-    unsafe fn setup(&self, vp: Mat4, eye: Vec3, light: &Light, lp: Mat4, tex: glow::Texture) {
-        let (gl, p) = (&self.gl, &self.mesh);
+    unsafe fn setup(&self, p: &Program, vp: Mat4, eye: Vec3, light: &Light, lp: Mat4, tex: glow::Texture) {
+        let gl = &self.gl;
         gl.disable(glow::BLEND);
         gl.enable(glow::DEPTH_TEST);
         gl.depth_func(glow::LEQUAL);
@@ -309,28 +318,28 @@ impl Gfx {
     }
 
     unsafe fn meshes(&mut self, vp: Mat4, eye: Vec3, light: &Light, lp: Mat4, draws: &[Draw]) {
-        self.setup(vp, eye, light, lp, self.brush);
+        self.setup(&self.mesh, vp, eye, light, lp, self.brush);
         for d in draws.iter().filter(|d| d.pass != Pass::Glass) {
-            self.one(d);
+            Self::one(&self.gl, &self.mesh, &self.buffers, d);
+            self.calls += 1;
         }
         self.gl.enable(glow::BLEND);
         self.gl.blend_func_separate(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA, glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
         self.gl.depth_mask(false);
         for d in draws.iter().filter(|d| d.pass == Pass::Glass) {
-            self.one(d);
+            Self::one(&self.gl, &self.mesh, &self.buffers, d);
+            self.calls += 1;
         }
         self.gl.depth_mask(true);
     }
 
-    unsafe fn one(&mut self, d: &Draw) {
-        let Some((b, n)) = self.buffers[d.mesh] else { return };
-        let (gl, p) = (&self.gl, &self.mesh);
+    unsafe fn one(gl: &glow::Context, p: &Program, buffers: &[Option<(glow::Buffer, i32)>], d: &Draw) {
+        let Some((b, n)) = buffers[d.mesh] else { return };
         gl.uniform_matrix_4_f32_slice(p.at("uModel"), false, &d.model.to_cols_array());
         gl.uniform_4_f32(p.at("uTint"), d.tint.x, d.tint.y, d.tint.z, d.tint.w);
         gl.uniform_3_f32(p.at("uMood"), d.worn, d.glow, if d.pass == Pass::Lit { 1.0 } else { 0.0 });
         bind(gl, b);
         gl.draw_arrays(glow::TRIANGLES, 0, n);
-        self.calls += 1;
     }
 
     pub fn interface(&mut self, size: (i32, i32), verts: &[Flat], runs: &[Run]) {
@@ -427,8 +436,8 @@ unsafe fn texture(gl: &glow::Context, size: i32, format: u32, data: Option<&[u8]
     Ok(t)
 }
 
-unsafe fn mesh_program(gl: &glow::Context, shadows: bool, soft: bool) -> Result<Program, String> {
-    let d = format!("{}{}", if shadows { "#define SHADOWS\n" } else { "" }, if soft { "#define SOFT\n" } else { "" });
+unsafe fn mesh_program(gl: &glow::Context, shadows: bool, soft: bool, extra: &str) -> Result<Program, String> {
+    let d = format!("{extra}{}{}", if shadows { "#define SHADOWS\n" } else { "" }, if soft { "#define SOFT\n" } else { "" });
     program(gl, MESH_VS, &format!("{d}{MESH_FS}"))
 }
 
@@ -454,7 +463,7 @@ unsafe fn program(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, Str
         return Err(gl.get_program_info_log(id));
     }
     let mut uniforms = HashMap::new();
-    for n in ["uVP", "uModel", "uLight", "uEye", "uSun", "uSunCol", "uAbove", "uBelow", "uTint", "uMood", "uTex", "uShadow", "uSize", "uView"] {
+    for n in ["uVP", "uModel", "uLight", "uEye", "uSun", "uSunCol", "uAbove", "uBelow", "uTint", "uMood", "uTex", "uShadow", "uSize", "uView", "uShade", "uBrush"] {
         if let Some(l) = gl.get_uniform_location(id, n) {
             uniforms.insert(n, l);
         }
@@ -483,9 +492,14 @@ void main() {
     float ndl = max(dot(n, uSun), 0.0);
     vec3 eye = normalize(uEye - p.xyz);
     float rim = 1.0 - max(dot(n, eye), 0.0);
+    // Brighter towards the light and on edges, the way a brush would do it.
+    float wash = 1.0 + clamp(dot(p.xyz - vec3(0.0, 1.6, 0.0), vec3(-0.05, 0.06, -0.05)), -0.16, 0.12);
+    col = mix(col * wash, vec3(1.0, 0.97, 0.9), aNrm.w * 0.0014 * (1.0 - uMood.x));
     vec3 amb = mix(uBelow, uAbove, n.y * 0.5 + 0.5);
-    vAmb.rgb = col * amb + uAbove * rim * rim * rim * 0.10;
-    vSun = col * uSunCol * ndl;
+    vAmb.rgb = col * amb + uAbove * rim * rim * rim * 0.12;
+    float shine = max(dot(n, normalize(uSun + eye)), 0.0);
+    shine *= shine; shine *= shine; shine *= shine; shine *= shine;
+    vSun = (col * ndl + shine * 0.13) * uSunCol;
     // Bulbs and screens: dull until they are switched on.
     float on = uMood.z * uMood.y;
     vAmb.rgb = mix(vAmb.rgb * (1.0 - 0.35 * uMood.z), col * 1.12, on);
@@ -529,10 +543,19 @@ float lit() {
 #else
 float lit() { return 1.0; }
 #endif
+#ifdef GROUND
+uniform vec3 uShade;
+uniform sampler2D uBrush;
+void main() {
+    vec3 c = texture2D(uTex, vUv).rgb * texture2D(uBrush, vUv * 9.0).rgb * 1.06;
+    gl_FragColor = vec4(c * mix(uShade, vec3(1.0), lit()), 1.0);
+}
+#else
 void main() {
     vec3 c = (vAmb.rgb + vSun * lit()) * texture2D(uTex, vUv).rgb;
     gl_FragColor = vec4(c, vAmb.a);
-}";
+}
+#endif";
 
 const CASTER_VS: &str = "
 attribute vec3 aPos;

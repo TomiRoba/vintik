@@ -19,6 +19,8 @@ final class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     interface Listener {
         /** Called on the GL thread. */
         void onSave(String text);
+        /** Called on the GL thread. An empty name stops the voice. */
+        void onSay(String file, float volume);
     }
 
     private static final int MAX_SHORT_SIDE = 1080;
@@ -108,6 +110,8 @@ final class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             post(() -> performHapticFeedback(kind));
         }
         store();
+        String say = Native.say();
+        if (say != null) listener.onSay(say, Native.volume());
         final float wanted = Native.scale();
         if (wanted > 0 && wanted != scale) post(() -> applyScale(wanted));
         if ((bits & Native.MORE) != 0) {

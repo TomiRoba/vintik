@@ -86,10 +86,12 @@ def build_java(sdk, tools, work, args, version, code):
 
     run(tools / "aapt2", "compile", "--dir", res, "-o", work / "res.zip")
     apk = work / "base.apk"
+    # Recordings are played straight from the package, so they must not be packed.
+    voices = ["-A", ANDROID / "assets", "-0", ".ogg"] if (ANDROID / "assets").exists() else []
     debug = [] if args.release else ["--debug-mode"]
     run(tools / "aapt2", "link", "-I", platform, "--manifest", manifest, "-o", apk, "--java", work / "gen",
         "--min-sdk-version", MIN_SDK, "--target-sdk-version", TARGET_SDK,
-        "--version-name", version, "--version-code", code, "--auto-add-overlay", *debug, work / "res.zip")
+        "--version-name", version, "--version-code", code, "--auto-add-overlay", *debug, *voices, work / "res.zip")
     sources = [*(ANDROID / "java").rglob("*.java"), *(work / "gen").rglob("*.java")]
     run("javac", "-encoding", "UTF-8", "-source", "11", "-target", "11", "-Xlint:-options", "-nowarn",
         "-classpath", platform, "-d", work / "classes", *sources)
