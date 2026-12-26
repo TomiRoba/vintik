@@ -2,6 +2,7 @@
 
 use crate::canvas::Canvas;
 use crate::gfx::{Draw, Gfx, Light, MeshId, Pass};
+use crate::hands;
 use crate::kit;
 use crate::mesh::{cable, Mesh, Vertex};
 use crate::model::{Alive, Fault, Kind, Level, Tool, Voice, WHOLE};
@@ -18,6 +19,8 @@ pub enum Cue {
     /// Clicks of a screw, 0 to 1 tells how tight it is.
     Ratchet(f32),
     ScrewOut, ScrewIn, Ready, Voice(Voice), Win, Oil, Solder, Wind, Tool,
+    /// A spring is pulled, or a radio tuned: how far, from 0 to 1.
+    Stretch(f32), Static(f32),
 }
 
 /// Messages shown on top of the bench.
@@ -45,12 +48,12 @@ impl Pose {
     }
 }
 
-struct Spot {
-    a: Vec3,
+pub(crate) struct Spot {
+    pub a: Vec3,
     /// End of this piece of a crack; the same as `a` for dirt.
-    b: Vec3,
-    normal: Vec3,
-    size: f32,
+    pub b: Vec3,
+    pub normal: Vec3,
+    pub size: f32,
 }
 
 struct View {
@@ -64,11 +67,11 @@ struct View {
     spots: Vec<Spot>,
 }
 
-struct Looks {
-    cpu: Mesh,
+pub(crate) struct Looks {
+    pub cpu: Mesh,
     gpu: Vec<(MeshId, Pass)>,
-    center: Vec3,
-    radius: f32,
+    pub center: Vec3,
+    pub radius: f32,
     /// How it lies on the table: rotation, width and height seen from above, lowest point.
     rest: Quat,
     span: Vec2,
@@ -142,6 +145,8 @@ struct Tools {
     seam: MeshId,
     table: MeshId,
     cable: Vec<MeshId>,
+    /// Patches, springs and windings.
+    hands: Vec<hands::Overlay>,
 }
 
 /// Things on a table for a picture: `look` is the height and depth of the middle.
@@ -251,7 +256,7 @@ impl Bench {
                         let (at, normal) = surface(l, dir, 0.0, 0.0).unwrap_or((l.center, dir));
                         vec![Spot { a: at, b: at, normal, size: 0.2 }]
                     }
-                    Some(f) => dirt(&looks[i.part], dir, f, &mut rng),
+                    Some(f) => hands::spots(f, &looks[i.part], dir, &mut rng).unwrap_or_else(|| dirt(&looks[i.part], dir, f, &mut rng)),
                     None => vec![],
                 };
                 View { pose: rest, from: rest, k: 1.0, shake: 0.0, cell: None, spots }
@@ -310,6 +315,7 @@ impl Bench {
             seam: gfx.add(&seam),
             table: gfx.add(&table),
             cable: self.repair.level.parts.iter().filter(|p| p.cable.is_some()).map(|_| gfx.add(&[])).collect(),
+            hands: self.repair.items.iter().enumerate().filter(|(_, i)| i.flaw.is_some_and(|f| hands::hint(f).is_some())).map(|(i, _)| hands::Overlay::new(i, gfx.add(&[]))).collect(),
         });
     }
 
@@ -322,7 +328,7 @@ impl Bench {
             for m in t.rack.into_iter().flatten().chain(t.dish).chain(t.mug).chain(t.carton).chain(t.tape).chain(t.drop) {
                 gfx.remove(m.0);
             }
-            for m in [t.dirt, t.seam, t.table, t.napkin].into_iter().chain(t.cable) {
+            for m in [t.dirt, t.seam, t.table, t.napkin].into_iter().chain(t.cable).chain(t.hands.into_iter().map(|h| h.mesh)) {
                 gfx.remove(m);
             }
         }
@@ -463,6 +469,13 @@ impl Bench {
             at += dir * loose * 0.24;
             rot *= Quat::from_rotation_z(loose * 9.0);
         }
+        if let Some((i, item)) = self.detuned() {
+            if self.repair.items[i].slot == Some(slot) {
+                rot *= Quat::from_rotation_z(-item * TAU * 1.6);
+            } else if part.id == "needle" {
+                at += hands::off_station(item);
+            }
+        }
         if let Some(t) = self.alive {
             let ease = smooth(t * 1.2 - 0.2);
             for (_, a) in self.repair.level.alive.iter().filter(|a| a.0 == part.id) {
@@ -475,6 +488,11 @@ impl Bench {
             }
         }
         Pose { pos: o.pos + o.rot * at * o.scale, rot: o.rot * rot, scale: o.scale }
+    }
+
+    /// The knob that is out of tune, and how far it is turned.
+    fn detuned(&self) -> Option<(ItemId, f32)> {
+        self.repair.items.iter().enumerate().find(|i| i.1.flaw == Some(Fault::Detuned)).map(|(i, item)| (i, item.spots[0]))
     }
 
     fn goal(&self, i: ItemId) -> Pose {
@@ -781,8 +799,18 @@ impl Bench {
                 }
             }
             Grab::Rub { item } => {
+                if let Some(k) = self.repair.items[item].flaw.and_then(hands::per_circle) {
+                    let c = self.cam.project(self.views[item].pose.matrix().transform_point3(self.views[item].spots[0].a));
+                    let (a, b) = (before - c, px - c);
+                    if a.length().min(b.length()) > 6.0 * self.density {
+                        self.treat(item, 0, a.angle_to(b).abs() / TAU * k);
+                    }
+                }
                 for k in [0.5, 1.0] {
                     self.rub(item, before.lerp(px, k), step.length() * 0.5);
+                    if self.repair.items[item].clean() {
+                        break;
+                    }
                 }
             }
             Grab::Drag { item, .. } => self.swap_screw(item),
@@ -817,6 +845,10 @@ impl Bench {
     fn spot_distance(&self, i: ItemId, k: usize, px: Vec2) -> (f32, f32) {
         let (s, pose) = (&self.views[i].spots[k], self.views[i].pose);
         let at = |v: Vec3| self.cam.project(pose.pos + pose.rot * v * pose.scale);
+        if self.repair.items[i].flaw == Some(Fault::Slipped) {
+            // It has to be taken by its free end.
+            return (px.distance(at(hands::spring_end(s, self.repair.items[i].spots[k]))), 24.0 * self.density);
+        }
         let (a, b) = (at(s.a), at(s.b));
         let ab = b - a;
         let t = if ab.length_squared() > 1e-3 { ((px - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
@@ -829,6 +861,9 @@ impl Bench {
     fn pick_spot(&self, px: Vec2) -> Option<ItemId> {
         let mut best: Option<(f32, ItemId)> = None;
         for i in (0..self.views.len()).filter(|&i| self.visible(i) && !self.repair.items[i].clean()) {
+            if self.repair.items[i].flaw == Some(Fault::Detuned) && !self.repair.tunable() {
+                continue;
+            }
             for (k, s) in self.views[i].spots.iter().enumerate().filter(|(k, _)| self.repair.items[i].spots[*k] < 1.0) {
                 let (d, reach) = self.spot_distance(i, k, px);
                 let pose = self.views[i].pose;
@@ -868,10 +903,13 @@ impl Bench {
             if done < 1.0 && near.is_none_or(|n| d < n.0) {
                 near = Some((d, k));
             }
-            if hold.is_none() && d < reach && done < 1.0 {
+            if hold.is_none() && flaw != Fault::Slipped && d < reach && done < 1.0 {
                 let gain = moved / self.density / if flaw == Fault::Cracked { 36.0 } else { 80.0 };
                 self.treat(i, k, gain);
             }
+        }
+        if flaw == Fault::Slipped {
+            self.pull(i, px);
         }
         if let Some((_, k)) = near {
             let s = &self.views[i].spots[k];
@@ -884,13 +922,22 @@ impl Bench {
                 Fault::Dirty => (front_turn(normal) * Quat::from_rotation_z((self.time * 9.0).sin() * 0.3), 0.01),
                 Fault::Slack => (front_turn((normal + vec3(0.12, 0.1, 0.0)).normalize()) * Quat::from_rotation_z(-done * TAU * 5.0), -0.05),
                 Fault::Dry => (front_turn(lean), 0.1),
+                // The spool goes around in front of the coil.
+                Fault::Unwound => (front_turn(lean) * Quat::from_rotation_z(done * TAU * 5.0), 0.3),
                 _ => (front_turn(lean), 0.02),
             };
             let scale = if flaw == Fault::Dirty { 0.62 } else { 0.95 };
-            self.take_up(flaw.tool().expect("tool"), Pose { pos: pose.pos + pose.rot * p * pose.scale + normal * off, rot, scale });
+            let p = match flaw {
+                Fault::Slipped => hands::spring_end(s, done),
+                Fault::Unwound => { let d = Vec2::from_angle(done * TAU * 5.0) * 0.46; p + pose.rot.inverse() * (Vec3::X * d.x + UP * d.y) }
+                _ => p,
+            };
+            if let Some(tool) = flaw.tool() {
+                self.take_up(tool, Pose { pos: pose.pos + pose.rot * p * pose.scale + normal * off, rot, scale });
+            }
         }
         self.rubbed += moved / self.density;
-        if self.rubbed > 45.0 && hold.is_none() {
+        if self.rubbed > 45.0 && hold.is_none() && flaw != Fault::Slipped {
             self.rubbed = 0.0;
             self.cues.push(if flaw == Fault::Cracked { Cue::Glue } else { Cue::Rub });
         }
@@ -901,6 +948,38 @@ impl Bench {
             self.hint = None;
             self.grab = Grab::Turn;
         }
+    }
+
+    /// The free end of a spring follows the finger on the way to its hook.
+    fn pull(&mut self, i: ItemId, px: Vec2) {
+        let (s, pose, old) = (&self.views[i].spots[0], self.views[i].pose, self.repair.items[i].spots[0]);
+        let at = |k: f32| self.cam.project(pose.matrix().transform_point3(hands::spring_end(s, k)));
+        let (a, ab) = (at(0.0), at(1.0) - at(0.0));
+        let k = ((px - a).dot(ab) / ab.length_squared().max(1.0)).clamp(0.0, 1.0);
+        // Not far from the hook it slips on by itself.
+        let near = (1.0 - k) * ab.length() < 7.0 * self.density;
+        if (k * 9.0) as i32 != (old * 9.0) as i32 {
+            self.cues.push(Cue::Stretch(k));
+        }
+        if near {
+            self.treat(i, 0, 1.0);
+            self.cues.push(Cue::Snap);
+        } else if old < 1.0 {
+            self.repair.items[i].spots[0] = k;
+        }
+    }
+
+    /// Springs that were let go on the way slip back.
+    fn slip(&mut self, dt: f32) -> bool {
+        let held = match self.grab { Grab::Rub { item } => Some(item), _ => None };
+        let mut busy = false;
+        for (_, i) in self.repair.items.iter_mut().enumerate().filter(|(i, v)| v.flaw == Some(Fault::Slipped) && Some(*i) != held) {
+            if i.spots[0] > 0.0 && i.spots[0] < 1.0 {
+                i.spots[0] = (i.spots[0] - dt * 5.0).max(0.0);
+                busy = true;
+            }
+        }
+        busy
     }
 
     /// Goes on with one spot.
@@ -919,15 +998,23 @@ impl Bench {
 
     /// Oil, solder and the pencil work while the finger rests on the place.
     fn hold_tool(&mut self, i: ItemId, dt: f32) {
-        let Some(seconds) = self.repair.items[i].flaw.and_then(Fault::hold) else { return };
+        let Some(seconds) = self.repair.items[i].flaw.and_then(Fault::hold) else {
+            if self.repair.items[i].flaw == Some(Fault::Slipped) {
+                self.rub(i, self.pointer, 0.0);
+            }
+            return;
+        };
+        // A finger that circles may swing out far.
+        let wide = self.repair.items[i].flaw.and_then(hands::per_circle).is_some();
         let open = (0..self.views[i].spots.len()).filter(|&k| self.repair.items[i].spots[k] < 1.0);
-        let near = open.map(|k| (self.spot_distance(i, k, self.pointer), k)).filter(|(d, _)| d.0 < d.1 * 1.6).min_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
+        let near = open.map(|k| (self.spot_distance(i, k, self.pointer), k)).filter(|(d, _)| wide || d.0 < d.1 * 1.6).min_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
         if let Some((_, k)) = near {
             self.rubbed -= dt;
             if self.rubbed < 0.0 {
                 let (cue, wait) = match self.repair.items[i].flaw {
                     Some(Fault::Dry) => (Cue::Oil, 0.5),
                     Some(Fault::Joint) => (Cue::Solder, 0.35),
+                    Some(Fault::Detuned) => (Cue::Static(self.repair.items[i].spots[k]), 0.2),
                     _ => (Cue::Wind, 0.16),
                 };
                 self.cues.push(cue);
@@ -1189,6 +1276,9 @@ impl Bench {
                 let k = self.repair.items[i].spots.iter().position(|s| *s < 1.0)?;
                 let (s, p) = (&self.views[i].spots[k], self.views[i].pose);
                 let at = |v: Vec3| self.cam.project(p.pos + p.rot * v * p.scale);
+                if self.repair.items[i].flaw == Some(Fault::Slipped) {
+                    return Some((at(hands::spring_end(s, self.repair.items[i].spots[k])), at(hands::spring_end(s, 1.0))));
+                }
                 if s.a == s.b { let c = at(s.a); if self.repair.items[i].flaw.is_some_and(|f| f.hold().is_some()) { (c, c) } else { (c - vec2(11.0, 0.0) * self.density, c + vec2(11.0, 0.0) * self.density) } } else { (at(s.a), at(s.b)) }
             }
             Action::Remove(s) if self.repair.part(s).kind == Kind::Screw => { let p = seat(s); (p, p) }
@@ -1262,7 +1352,7 @@ impl Bench {
                 self.turn_screw(slot, tighten, dt * 1.2);
             }
         }
-        busy |= self.move_tools(dt);
+        busy |= self.move_tools(dt) | self.slip(dt);
         busy |= self.drape(dt);
         if self.jolt > 0.0 {
             self.jolt = (self.jolt - dt * 2.8).max(0.0);
@@ -1426,9 +1516,12 @@ impl Bench {
             out.push(d);
         }
         let Some(t) = &self.tools else { return };
+        out.extend(t.hands.iter().filter(|h| h.item == i).map(|h| Draw::new(h.mesh, model, Pass::Solid)));
         for (k, (s, done)) in v.spots.iter().zip(&item.spots).enumerate() {
             let turn = Quat::from_rotation_arc(Vec3::Z, s.normal);
-            if item.flaw == Some(Fault::Cracked) {
+            if t.hands.iter().any(|h| h.item == i) {
+                break;
+            } else if item.flaw == Some(Fault::Cracked) {
                 let ab = s.b - s.a;
                 // Thin at both ends.
                 let wide = 0.45 + 0.75 * ((k as f32 + 0.5) / v.spots.len() as f32 * PI).sin();
@@ -1488,6 +1581,15 @@ impl Bench {
         if let Some(t) = &self.tools {
             if std::mem::take(&mut self.cloth.moved) {
                 gfx.update(t.napkin, &self.cloth.mesh());
+            }
+        }
+        if let Some(t) = &mut self.tools {
+            for h in &mut t.hands {
+                let (i, item) = (h.item, &self.repair.items[h.item]);
+                let awake = if item.flaw == Some(Fault::Detuned) { self.repair.tunable() } else { item.slot.is_none_or(|s| !self.repair.covered(s)) };
+                if let Some(v) = item.flaw.and_then(|f| h.refresh(f, &self.looks[item.part], &self.views[i].spots, &item.spots, awake)) {
+                    gfx.update(h.mesh, &v);
+                }
             }
         }
         let mut draws = Vec::with_capacity(64);
@@ -1769,7 +1871,7 @@ pub const LOGO_LANDS: f32 = 0.55;
 pub const LOGO_DONE: f32 = 1.45;
 
 /// Sends a ray onto the front of a part.
-fn surface(l: &Looks, dir: Vec3, x: f32, y: f32) -> Option<(Vec3, Vec3)> {
+pub(crate) fn surface(l: &Looks, dir: Vec3, x: f32, y: f32) -> Option<(Vec3, Vec3)> {
     let side = if dir.y.abs() > 0.8 { Vec3::X } else { Vec3::Y.cross(dir).normalize_or(Vec3::X) };
     let up = dir.cross(side);
     let from = l.center + (side * x + up * y) * l.radius + dir * l.radius * 2.0;
@@ -1801,7 +1903,7 @@ fn dirt(l: &Looks, dir: Vec3, fault: Fault, rng: &mut Rng) -> Vec<Spot> {
     out
 }
 
-fn crack(l: &Looks, dir: Vec3, rng: &mut Rng) -> Vec<Spot> {
+pub(crate) fn crack(l: &Looks, dir: Vec3, rng: &mut Rng) -> Vec<Spot> {
     const SPOTS: usize = 6;
     // Tries lines at different heights and angles until one stays on the surface.
     let mut best: Vec<(Vec3, Vec3)> = vec![];

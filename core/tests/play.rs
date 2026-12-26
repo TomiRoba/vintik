@@ -3,7 +3,7 @@
 
 use repair_core::app::{App, Check, Touch};
 use repair_core::levels;
-use repair_core::model::Kind;
+use repair_core::model::{Fault, Kind};
 use repair_core::repair::Action;
 
 const DT: f32 = 1.0 / 60.0;
@@ -125,6 +125,87 @@ fn with_random_faults() {
     for seed in 1..=60 {
         play_all(1080, 2340, 2.75, Some(seed * 7919));
     }
+}
+
+/// One object with one part that needs this work, on the table and ready.
+fn with_fault(level: &str, part: &str, f: Fault, (w, h): (i32, i32), density: f32) -> Player {
+    let mut p = Player { app: App::new("en", &format!("work=free|0|{level}|{part}:{f:?}|new"), 1), density };
+    p.app.resize(w, h, density, [0.0; 4]);
+    p.app.carry_on();
+    p.wait(90);
+    p
+}
+
+const BY_HAND: [Fault; 4] = [Fault::Hole, Fault::Slipped, Fault::Unwound, Fault::Detuned];
+
+#[test]
+fn every_work_by_hand_can_be_done_wherever_it_may_be() {
+    let mut count = 0;
+    for l in levels::ALL.iter().map(|l| l()) {
+        for part in &l.parts {
+            for f in part.can.iter().copied().filter(|f| BY_HAND.contains(f)) {
+                count += 1;
+                for (size, density) in [((1080, 2340), 2.75), ((480, 800), 1.5), ((2340, 1080), 2.75)] {
+                    let mut p = with_fault(l.id, &part.id, f, size, density);
+                    assert!(p.app.bench().repair.items.iter().any(|i| i.flaw == Some(f) && !i.clean()), "{} {} has no {f:?}", l.id, part.id);
+                    if let Err(e) = p.repair() {
+                        panic!("{} {} {f:?} on {size:?}: {e}", l.id, part.id);
+                    }
+                }
+            }
+        }
+    }
+    assert!(count >= 20, "only {count} places");
+}
+
+/// Goes on until the work by hand and returns the item and where to touch it.
+fn up_to_the_work(p: &mut Player) -> (usize, (f32, f32), (f32, f32)) {
+    while !matches!(p.app.bench().repair.next(), Action::Rub(_)) {
+        p.app.auto_step();
+    }
+    p.wait(90);
+    p.app.bench().ask_hint();
+    p.wait(60);
+    let Some(Action::Rub(i)) = p.app.bench().hint else { panic!("no work by hand") };
+    let (a, b) = p.app.bench().hint_points().expect("place");
+    (i, (a.x, a.y), (b.x, b.y))
+}
+
+#[test]
+fn circling_is_faster_than_holding() {
+    for (level, part, f) in [("radio", "tuner", Fault::Unwound), ("radio", "knob1", Fault::Detuned)] {
+        let done = |circle: bool| {
+            let mut p = with_fault(level, part, f, (1080, 2340), 2.75);
+            let (item, a, _) = up_to_the_work(&mut p);
+            p.app.touch(Touch::Down, 0, a.0, a.1);
+            for i in 0..60 {
+                if circle {
+                    let t = i as f32 * 0.16;
+                    p.app.touch(Touch::Move, 0, a.0 + 90.0 * t.cos(), a.1 + 90.0 * t.sin());
+                }
+                p.wait(1);
+            }
+            p.app.bench().repair.items[item].spots[0]
+        };
+        let (circled, held) = (done(true), done(false));
+        assert!(held > 0.1 && circled > held * 1.5, "{f:?}: {circled} by circling, {held} by holding");
+    }
+}
+
+#[test]
+fn a_spring_slips_back_unless_it_reaches_its_hook() {
+    let mut p = with_fault("telephone", "yoke", Fault::Slipped, (1080, 2340), 2.75);
+    let (item, a, b) = up_to_the_work(&mut p);
+    p.gesture(a, ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5), 0);
+    p.wait(60);
+    assert_eq!(p.app.bench().repair.items[item].spots[0], 0.0);
+    // Holding still does nothing.
+    p.gesture(a, a, 200);
+    p.wait(60);
+    assert_eq!(p.app.bench().repair.items[item].spots[0], 0.0);
+    p.gesture(a, b, 0);
+    p.wait(60);
+    assert_eq!(p.app.bench().repair.items[item].spots[0], 1.0);
 }
 
 /// What the app remembers under this name.

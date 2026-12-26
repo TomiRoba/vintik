@@ -104,6 +104,11 @@ impl Repair {
         self.held_by[slot].iter().copied().filter(|&h| self.slots[h].item.is_some()).collect()
     }
 
+    /// Whether something other than screws lies over it.
+    pub fn covered(&self, slot: SlotId) -> bool {
+        self.holders(slot).into_iter().any(|h| self.part(h).kind != Kind::Screw || self.covered(h))
+    }
+
     fn good(&self, slot: SlotId) -> bool {
         let s = &self.slots[slot];
         s.item.is_some_and(|i| !self.items[i].worn && self.items[i].clean()) && s.tight >= 1.0
@@ -149,6 +154,11 @@ impl Repair {
         (0..self.slots.len()).filter(|&s| self.slots[s].item.is_none() && self.fits(item, s)).collect()
     }
 
+    /// Whether everything else is in order, so that the tuning can begin.
+    pub fn tunable(&self) -> bool {
+        (0..self.slots.len()).all(|s| self.good(s) || self.slots[s].tight >= 1.0 && self.slots[s].item.is_some_and(|i| !self.items[i].worn && self.items[i].flaw == Some(Fault::Detuned)))
+    }
+
     pub fn done(&self) -> bool {
         (0..self.slots.len()).all(|s| self.good(s))
     }
@@ -158,7 +168,7 @@ impl Repair {
         let h = *self.holders(slot).first()?;
         // A dirty part is cleaned before it comes off.
         let item = self.slots[h].item?;
-        let step = if self.items[item].clean() { Action::Remove(h) } else { Action::Rub(item) };
+        let step = if self.items[item].clean() || self.items[item].flaw == Some(Fault::Detuned) { Action::Remove(h) } else { Action::Rub(item) };
         Some(self.reach(h).unwrap_or(step))
     }
 
@@ -170,7 +180,8 @@ impl Repair {
                     return self.reach(s).unwrap_or(Action::Remove(s));
                 }
             }
-            if !item.clean() {
+            // Nothing can be tuned before it works.
+            if !item.clean() && item.flaw != Some(Fault::Detuned) {
                 return item.slot.and_then(|s| self.reach(s)).unwrap_or(Action::Rub(i));
             }
         }
@@ -188,6 +199,9 @@ impl Repair {
             if let Some(i) = item {
                 return Action::Install(i, s);
             }
+        }
+        if let Some(i) = self.items.iter().position(|i| !i.clean()) {
+            return Action::Rub(i);
         }
         Action::Finish
     }

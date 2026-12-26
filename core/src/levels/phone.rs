@@ -25,7 +25,7 @@ pub fn level() -> Level {
         part("speaker", "Loudspeaker", [0.36, -1.28, 0.02], F, vec![
             plate(0.7, 0.3, 0.14, 0.06, INK, O), block(0.4, 0.04, 0.03, STEEL, [0.0, 0.06, 0.07]), block(0.4, 0.04, 0.03, STEEL, [0.0, -0.06, 0.07]),
         ]).by(&["glue"]).can(&[Worn, Joint]),
-        part("buzzer", "Vibration motor", [-0.42, -1.28, 0.02], F, vec![rod(0.11, 0.5, BRASS, O, X), rod(0.12, 0.12, STEEL, [0.26, 0.0, 0.0], X)]).by(&["glue"]).can(&[Worn, Dry]),
+        part("buzzer", "Vibration motor", [-0.42, -1.28, 0.02], F, vec![rod(0.11, 0.5, BRASS, O, X), rod(0.12, 0.12, STEEL, [0.26, 0.0, 0.0], X)]).by(&["glue"]).can(&[Worn, Dry, Unwound]),
         part("glue", "Lower frame", [0.0, -1.28, 0.12], F, vec![plate(1.5, 0.12, 0.04, 0.04, STEEL, O)]).by(&["glue1", "glue2"]).can(&[Cracked]),
         plug("wire", "Battery plug", [0.44, 0.34, 0.06], F, ([0.2, 0.1, 0.08], [0.48, -0.3, 0.1], RED)).by(&["screen"]),
         part("socket", "Charging port", [0.42, -0.72, 0.02], F, vec![plate(0.4, 0.5, 0.08, 0.05, GREEN, O), block(0.28, 0.2, 0.1, SILVER, [0.0, -0.1, 0.05]), block(0.1, 0.1, 0.08, BRASS, [0.0, 0.14, 0.05])])

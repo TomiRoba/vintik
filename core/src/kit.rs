@@ -5,7 +5,7 @@
 
 pub use crate::model::{Alive, Alive::*, Axis::*, Fault, Fault::*, Level, Part, Shape, Voice, V3, WHOLE};
 pub use crate::theme::Surface;
-use crate::model::{Axis, Cable, Finish, Form, Hole, Kind};
+use crate::model::{Axis, Cable, Finish, Form, Hole as Opening, Kind};
 
 pub const F: V3 = [0.0, 0.0, 1.0];
 pub const BK: V3 = [0.0, 0.0, -1.0];
@@ -77,7 +77,7 @@ pub fn plate(w: f32, h: f32, d: f32, round: f32, color: u32, at: V3) -> Shape {
 /// Rounded box without front and back, `t` is the thickness of the walls.
 pub fn frame(w: f32, h: f32, d: f32, round: f32, t: f32, color: u32, at: V3) -> Shape {
     // The hole follows the outer corners, so the wall is equally thick everywhere.
-    let hole = Hole::Rect { x: 0.0, y: 0.0, w: w - 2.0 * t, h: h - 2.0 * t, round: (round - t).max(0.02) };
+    let hole = Opening::Rect { x: 0.0, y: 0.0, w: w - 2.0 * t, h: h - 2.0 * t, round: (round - t).max(0.02) };
     shape(Form::Slab { w, h, d, round, bevel: (d * 0.22).min(t * 0.3), holes: vec![hole] }, color, at, Z)
 }
 
@@ -116,14 +116,14 @@ impl Shape {
     /// Rectangular hole through a plate.
     pub fn cut(mut self, x: f32, y: f32, w: f32, h: f32) -> Shape {
         if let Form::Slab { holes, .. } = &mut self.form {
-            holes.push(Hole::Rect { x, y, w, h, round: w.min(h) * 0.12 });
+            holes.push(Opening::Rect { x, y, w, h, round: w.min(h) * 0.12 });
         }
         self
     }
     /// Round hole through a plate.
     pub fn drill(mut self, x: f32, y: f32, r: f32) -> Shape {
         if let Form::Slab { holes, .. } = &mut self.form {
-            holes.push(Hole::Round { x, y, r });
+            holes.push(Opening::Round { x, y, r });
         }
         self
     }

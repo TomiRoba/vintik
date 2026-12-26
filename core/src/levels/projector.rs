@@ -43,12 +43,12 @@ pub fn level() -> Level {
         part("crank", "Crank", [0.42, -0.35, 0.64], F, vec![
             rod(0.07, 0.16, BRASS, O, Z), block(0.12, 0.42, 0.08, BRASS, [0.0, -0.16, 0.1]), rod(0.09, 0.26, RED, [0.0, -0.32, 0.24], Z),
         ]).can(&[Worn]),
-        part("motor", "Motor", [-0.5, 0.2, -0.32], BK, motor(0.2, 0.7, TEAL)).by(&["clamp"]).can(&[Worn, Dry]),
-        part("clamp", "Motor clamp", [-0.5, 0.2, -0.54], BK, vec![plate(0.2, 0.8, 0.04, 0.05, STEEL, O)]).by(&["clamp1", "clamp2"]),
+        part("motor", "Motor", [-0.5, 0.2, -0.32], BK, motor(0.2, 0.7, TEAL)).by(&["clamp"]).can(&[Worn, Dry, Unwound]),
+        part("clamp", "Motor clamp", [-0.5, 0.2, -0.54], BK, vec![plate(0.2, 0.8, 0.04, 0.05, STEEL, O)]).by(&["clamp1", "clamp2"]).can(&[Slipped]),
         part("board", "Circuit board", [0.55, -0.3, -0.2], BK, board(0.9, 0.6, -1.0)).by(&["cover", "board1", "board2"]).can(&[Joint, Worn]),
         part("fuse", "Fuse", [0.55, 0.36, -0.25], BK, fuse(0.7, 0.09)).by(&["cover"]).can(&[Worn]),
         part("cover", "Back cover", [0.0, 0.0, -0.62], BK, vec![plate(2.3, 1.6, 0.08, 0.18, NAVY, O), plate(1.0, 0.2, 0.04, 0.05, CREAM, [0.0, 0.3, -0.05])])
-            .by(&["back1", "back2", "back3", "back4"]).can(&[Cracked]),
+            .by(&["back1", "back2", "back3", "back4"]).can(&[Cracked, Hole]),
         light,
     ];
     parts.push(screw("hub1", 0.13, [-0.75, 1.5, 0.57], F));
@@ -61,7 +61,7 @@ pub fn level() -> Level {
     parts.extend(screws("back", 0.09, &corners(1.0, 0.65, -0.67), BK));
     Level {
         id: "projector", name: "Film projector", place: (Surface::Planks, 2), view: (-28.0, -16.0), size: 2.15, parts,
-        faults: vec![("lamp", Worn), ("reel1", Slack), ("glass", Cracked), ("gear2", Worn), ("wire", Loose), ("motor", Worn), ("fuse", Worn), ("lens", Dry), ("door", Cracked)],
+        faults: vec![("lamp", Worn), ("reel1", Slack), ("glass", Cracked), ("gear2", Worn), ("wire", Loose), ("motor", Unwound), ("cover", Hole), ("fuse", Worn), ("lens", Dry), ("door", Cracked)],
         alive: vec![
             ("beam", Show), ("reel1", Spin([0.0, 0.0, -2.0])), ("reel2", Spin([0.0, 0.0, -2.0])), ("hub1", Spin([0.0, 0.0, -2.0])), ("hub2", Spin([0.0, 0.0, -2.0])),
             ("crank", Spin([0.0, 0.0, -2.5])), ("gear1", Spin([0.0, 0.0, 1.4])), ("gear2", Spin([0.0, 0.0, -2.2])), (WHOLE, Bob([0.004, 0.006, 0.0])),

@@ -4,6 +4,7 @@ use crate::audio::TRACKS;
 use crate::bench::{upload, Bench, Cue, Note, LOGO_DONE, LOGO_LANDS};
 use crate::canvas::{rect, Canvas, Face, Rect, DARK, LIGHT};
 use crate::faces;
+use crate::hands;
 use crate::kit;
 use crate::keep::Keep;
 use crate::gfx::{Gfx, MeshId, Pass};
@@ -309,7 +310,7 @@ impl App {
 
     /// The repair that was put aside.
     fn kept(&self) -> Option<Kept<'_>> {
-        const ALL: [Fault; 7] = [Fault::Worn, Fault::Dirty, Fault::Cracked, Fault::Loose, Fault::Dry, Fault::Joint, Fault::Slack];
+        const ALL: [Fault; 11] = [Fault::Worn, Fault::Dirty, Fault::Cracked, Fault::Loose, Fault::Dry, Fault::Joint, Fault::Slack, Fault::Hole, Fault::Slipped, Fault::Unwound, Fault::Detuned];
         let f: Vec<&str> = self.work.split('|').collect();
         let [kind, chapter, id, faults, state] = f[..] else { return None };
         let level = levels::index(id)?;
@@ -948,7 +949,7 @@ impl App {
                 Some(Fault::Dry) => "Hold your finger on a rusty spot to oil it",
                 Some(Fault::Joint) => "Hold your finger on a burnt spot to solder it",
                 Some(Fault::Slack) => "Hold your finger on the tape, the pencil winds it up",
-                _ => "Wipe the dirt off with the napkin",
+                f => f.and_then(hands::hint).unwrap_or("Wipe the dirt off with the napkin"),
             }).into(),
             Action::Remove(s) => match r.part(s).kind {
                 Kind::Screw => l.t("Hold your finger on the screw to undo it").into(),
@@ -988,7 +989,7 @@ impl App {
                 c.line(at(0.0, 1.0), at(-5.0, 7.0), 9.0, col, 1.0);
             }
             _ => {
-                let col = match t { Tool::Iron => 0x3F9490, Tool::Pencil => 0xE8AE3F, _ => 0xE2725B };
+                let col = match t { Tool::Iron => 0x3F9490, Tool::Pencil => 0xE8AE3F, Tool::Roller => 0x3F9490, Tool::Spool => 0xE08A4E, _ => 0xE2725B };
                 c.line(at(9.0, -9.0), at(0.0, 0.0), 2.6, 0x85747C, 1.0);
                 c.line(at(0.0, 0.0), at(-7.0, 7.0), if t == Tool::Pencil { 4.0 } else { 7.0 }, col, 1.0);
             }

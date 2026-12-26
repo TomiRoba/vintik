@@ -48,10 +48,10 @@ pub fn level() -> Level {
         part("gear3", "Third gear", [-0.42, -0.36, -0.18], BK, cog(0.33, CORAL)).by(&["bar"]).can(&[Worn, Dry]),
         part("bar", "Lower bridge", [0.0, -0.4, -0.35], BK, vec![
             plate(1.6, 0.24, 0.05, 0.12, STEEL, O), rod(0.07, 0.07, RED, [-0.42, 0.04, -0.02], Z), rod(0.07, 0.07, RED, [0.3, -0.02, -0.02], Z),
-        ]).by(&["bar1", "bar2"]),
+        ]).by(&["bar1", "bar2"]).can(&[Slipped]),
         part("cover", "Back cover", [0.0, 0.0, -0.48], BK, vec![
             rod(1.0, 0.08, SAND, O, Z), hoop(0.3, 0.2, 0.06, WOOD, [0.0, 0.0, -0.05], Z),
-        ]).by(&["back1", "back2", "back3", "back4", "key"]),
+        ]).by(&["back1", "back2", "back3", "back4", "key"]).can(&[Cracked, Hole]),
         part("key", "Winding key", [0.0, 0.0, -0.64], BK, vec![
             rod(0.06, 0.24, BRASS, O, Z), hoop(0.16, 0.08, 0.07, BRASS, [-0.16, 0.0, -0.14], Z), hoop(0.16, 0.08, 0.07, BRASS, [0.16, 0.0, -0.14], Z),
         ]).can(&[Worn]),
@@ -65,7 +65,7 @@ pub fn level() -> Level {
     parts.extend(screws("back", 0.1, &corners(0.52, 0.52, -0.53), BK));
     Level {
         id: "clock", name: "Alarm clock", place: (Surface::Tiles, 3), view: (-38.0, -14.0), size: 1.9, parts,
-        faults: vec![("dial", Cracked), ("gear1", Worn), ("spring", Worn), ("gear3", Dry), ("bell2", Worn), ("hammer", Dry), ("foot1", Worn), ("bridge", Cracked), ("key", Worn)],
+        faults: vec![("dial", Cracked), ("gear1", Worn), ("spring", Worn), ("gear3", Dry), ("bell2", Worn), ("hammer", Dry), ("foot1", Worn), ("bar", Slipped), ("bridge", Cracked), ("key", Worn)],
         alive: vec![
             ("minute", Spin([0.0, 0.0, -3.0])), ("hour", Spin([0.0, 0.0, -0.25])), ("hammer", Swing([0.0, 0.0, 0.35])),
             ("gear1", Spin([0.0, 0.0, 1.0])), ("gear2", Spin([0.0, 0.0, -1.6])), ("gear3", Spin([0.0, 0.0, 1.4])), ("key", Spin([0.0, 0.0, -0.6])),

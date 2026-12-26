@@ -191,6 +191,17 @@ impl Audio {
             Cue::Oil => { self.play(Sine, 0.0, (520.0, 1150.0), 0.004, 0.07, 0.24); self.play(Sine, 0.09, (700.0, 1500.0), 0.004, 0.05, 0.1) }
             Cue::Solder => { let f = self.rng.range(5200.0, 7000.0); self.play(Noise, 0.0, (f, f * 0.7), 0.06, 0.4, 0.13) }
             Cue::Wind => { let f = self.rng.range(1300.0, 1700.0); self.play(Noise, 0.0, (f * 2.0, f), 0.001, 0.03, 0.26); self.play(Sine, 0.0, (f * 0.3, f * 0.2), 0.002, 0.04, 0.1) }
+            Cue::Stretch(t) => { let f = 260.0 + 420.0 * t; self.play(Sine, 0.0, (f, f * 1.12), 0.004, 0.07, 0.16); self.play(Noise, 0.0, (f * 9.0, f * 6.0), 0.002, 0.03, 0.1) }
+            Cue::Static(t) => {
+                // The hiss gives way to the station.
+                let f = self.rng.range(1800.0, 4200.0);
+                self.play(Noise, 0.0, (f, f * 0.7), 0.03, 0.3, 0.26 * (1.0 - t * t));
+                self.play(Sine, 0.0, (1900.0 - 1450.0 * t, 1800.0 - 1360.0 * t), 0.04, 0.26, 0.05 + 0.05 * (1.0 - t));
+                if t > 0.45 {
+                    let n = [60.0, 64.0, 67.0, 72.0][(t * 16.0) as usize % 4];
+                    self.tune(Keys, &[(0.02, n)], 0.6, 0.26 * t);
+                }
+            }
             Cue::Tool => { self.play(Sine, 0.22, (260.0, 170.0), 0.002, 0.08, 0.26); self.play(Noise, 0.22, (1400.0, 500.0), 0.002, 0.06, 0.16) }
         }
     }

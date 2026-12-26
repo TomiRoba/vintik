@@ -42,6 +42,10 @@ An object is one Rust file that describes its parts. Hints, the workshop with ra
    | `Dry` | oil can | holds the finger on three spots |
    | `Joint` | soldering iron | holds the finger on four spots |
    | `Slack` | pencil | winds the tape back up |
+   | `Hole` | patch roller | rolls a patch flat; needs a flat place on the part |
+   | `Slipped` | tweezers | pulls the end of a spring to its hook |
+   | `Unwound` | copper wire | circles around a part that is a rod, or holds the finger on it |
+   | `Detuned` | | circles around a knob when all the rest is done; a part called `needle` moves along |
    | `Dirty` | napkin | wipes; use it rarely |
 
 2. Add it to the list in `core/src/levels/mod.rs`. The order is the order on the shelf.

@@ -22,6 +22,7 @@ use glutin::surface::{GlSurface, Surface, SwapInterval, WindowSurface};
 use glutin_winit::{DisplayBuilder, GlWindow};
 use repair_core::app::{App, Check, Touch};
 use repair_core::lang::Lang;
+use repair_core::repair::Action;
 use repair_core::{audio, levels, story};
 use std::num::NonZeroU32;
 use std::time::Instant;
@@ -111,6 +112,32 @@ impl Shell {
                 self.app.touch(Touch::Down, 0, a.x, a.y);
                 self.run(2);
                 self.app.touch(Touch::Move, 0, a.x + 1.0, a.y);
+            }
+            "hand" => {
+                // Up to the first work by hand, of which --part is done.
+                while matches!(self.app.bench().repair.next(), a if !matches!(a, Action::Rub(_) | Action::Finish)) {
+                    self.app.auto_step();
+                }
+                self.run(90);
+                self.app.bench().ask_hint();
+                self.run(60);
+                let part: f32 = self.arg("--part").map_or(0.5, |p| p.parse().expect("number"));
+                let Some((a, b)) = self.app.bench().hint_points() else { return };
+                let mut at = (a.x, a.y);
+                self.app.touch(Touch::Down, 0, at.0, at.1);
+                self.run(2);
+                for i in 1..400 {
+                    let Some(Action::Rub(item)) = self.app.bench().hint else { break };
+                    let spots = &self.app.bench().repair.items[item].spots;
+                    if spots.iter().sum::<f32>() / spots.len() as f32 >= part {
+                        break;
+                    }
+                    let k = (i as f32 / 40.0).min(1.0);
+                    let turn = i as f32 * 0.15;
+                    at = if a == b { (a.x + turn.cos() * 90.0, a.y + turn.sin() * 90.0) } else { (a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k) };
+                    self.app.touch(Touch::Move, 0, at.0, at.1);
+                    self.run(1);
+                }
             }
             "show" => {
                 for _ in 0..400 {

@@ -17,7 +17,7 @@ pub fn level() -> Level {
             block(0.1, 0.5, 0.1, CREAM, [1.28, 0.25, -0.42]), block(0.1, 0.5, 0.1, CREAM, [1.28, 0.25, 0.42]),
             rod(0.04, 0.4, STEEL, [0.98, -0.3, 0.2], Y),
         ]),
-        part("motor", "Motor", [-0.72, -0.3, 0.0], F, motor(0.22, 0.56, TEAL)).by(&["bracket"]).can(&[Worn, Dry]),
+        part("motor", "Motor", [-0.72, -0.3, 0.0], F, motor(0.22, 0.56, TEAL)).by(&["bracket"]).can(&[Worn, Dry, Unwound]),
         part("bracket", "Motor clamp", [-0.72, -0.3, 0.26], F, vec![plate(0.2, 0.44, 0.05, 0.05, STEEL, O)]).by(&["bracket1", "bracket2"]),
         part("seat1", "Seat", [0.0, -0.42, 0.0], UP, seat()).fit("seat").by(&["roof"]).can(&[Cracked, Worn]),
         part("seat2", "Seat", [0.46, -0.42, 0.0], UP, seat()).fit("seat").by(&["roof"]).can(&[Worn]),
@@ -31,7 +31,7 @@ pub fn level() -> Level {
         ]).by(&["side1", "side2", "side3", "side4"]).can(&[Cracked, Dirty]),
         part("roof", "Roof", [0.0, 0.66, 0.0], UP, vec![
             block(2.9, 0.18, 1.2, CREAM, O), plate(1.9, 0.1, 0.66, 0.04, SAND, [0.0, 0.1, 0.0]),
-        ]).by(&["roof1", "roof2", "roof3", "roof4", "vent"]).can(&[Cracked]),
+        ]).by(&["roof1", "roof2", "roof3", "roof4", "vent"]).can(&[Cracked, Hole]),
         part("vent", "Roof hatch", [0.0, 0.86, 0.0], UP, vec![block(2.0, 0.12, 0.7, CREAM, O), block(1.6, 0.05, 0.08, SAND, [0.0, 0.06, 0.2]), block(1.6, 0.05, 0.08, SAND, [0.0, 0.06, -0.2])])
             .by(&["vent1", "vent2", "pole"]),
         part("pole", "Trolley pole", [-0.3, 0.98, 0.0], UP, vec![
@@ -53,7 +53,7 @@ pub fn level() -> Level {
     parts.extend(screws("vent", 0.08, &[[-0.84, 0.93, 0.0], [0.84, 0.93, 0.0]], UP));
     Level {
         id: "tram", name: "Toy tram", place: (Surface::Linen, 4), view: (-12.0, -24.0), size: 1.85, parts,
-        faults: vec![("driver", Cracked), ("motor", Worn), ("wheel2", Worn), ("wheel4", Dry), ("wheel3", Worn), ("lamp2", Joint), ("seat2", Worn), ("pole", Dry), ("side", Cracked), ("bumper", Worn)],
+        faults: vec![("driver", Cracked), ("motor", Unwound), ("roof", Hole), ("wheel2", Worn), ("wheel4", Dry), ("wheel3", Worn), ("lamp2", Joint), ("seat2", Worn), ("pole", Dry), ("side", Cracked), ("bumper", Worn)],
         alive: vec![
             ("wheel1", Spin([0.0, 0.0, -5.0])), ("wheel2", Spin([0.0, 0.0, -5.0])), ("wheel3", Spin([0.0, 0.0, -5.0])), ("wheel4", Spin([0.0, 0.0, -5.0])),
             ("hub1", Spin([0.0, 0.0, -5.0])), ("hub2", Spin([0.0, 0.0, -5.0])), ("hub3", Spin([0.0, 0.0, -5.0])), ("hub4", Spin([0.0, 0.0, -5.0])),

@@ -37,7 +37,7 @@ pub fn level() -> Level {
             plate(1.5, 0.66, 0.04, 0.02, INK, O).cut(-0.5, 0.0, 0.36, 0.36).cut(0.0, 0.0, 0.36, 0.36).cut(0.5, 0.0, 0.36, 0.36),
         ]).by(&["roll", "spool", "press"]).can(&[Slack]),
         part("press", "Pressure plate", [0.0, 0.0, -0.28], BK, vec![plate(1.0, 0.9, 0.05, 0.05, STEEL, O), block(0.7, 0.1, 0.03, BRASS, [0.0, 0.2, -0.03]), block(0.7, 0.1, 0.03, BRASS, [0.0, -0.2, -0.03])])
-            .by(&["press1", "press2"]).can(&[Worn, Cracked]),
+            .by(&["press1", "press2"]).can(&[Worn, Cracked, Slipped]),
         part("roll", "Film roll", [-0.92, 0.0, -0.18], BK, vec![
             rod(0.23, 0.8, MUSTARD, O, Y), rod(0.24, 0.08, DARK, [0.0, 0.42, 0.0], Y), rod(0.24, 0.08, DARK, [0.0, -0.42, 0.0], Y), rod(0.08, 0.14, DARK, [0.0, 0.5, 0.0], Y),
         ]).by(&["door"]).can(&[Worn]),
@@ -46,7 +46,7 @@ pub fn level() -> Level {
         ]).by(&["door"]).can(&[Worn, Dry]),
         part("door", "Back door", [0.0, 0.0, -0.49], BK, vec![
             plate(2.7, 1.5, 0.08, 0.2, WALNUT, O), plate(0.7, 0.5, 0.05, 0.08, SAND, [0.3, 0.0, -0.05]),
-        ]).by(&["back1", "back2", "back3", "back4"]),
+        ]).by(&["back1", "back2", "back3", "back4"]).can(&[Hole]),
     ];
     parts.extend(screws("ring", 0.055, &[around(35.0, 0.555, 1.16), around(215.0, 0.555, 1.16)], F));
     parts.extend(screws("lens", 0.07, &[around(90.0, 0.745, 0.63), around(210.0, 0.745, 0.63), around(330.0, 0.745, 0.63)], F));
@@ -56,7 +56,7 @@ pub fn level() -> Level {
     parts.extend(screws("back", 0.09, &corners(1.14, 0.56, -0.54), BK));
     Level {
         id: "camera", name: "Film camera", place: (Surface::Parquet, 5), view: (-36.0, -20.0), size: 1.75, parts,
-        faults: vec![("glass", Dirty), ("shutter", Worn), ("spool", Worn), ("strip", Slack), ("grip", Cracked), ("dial", Worn), ("prism", Worn), ("lever", Dry), ("top", Cracked), ("barrel", Dry)],
+        faults: vec![("glass", Dirty), ("shutter", Worn), ("spool", Worn), ("strip", Slack), ("press", Slipped), ("grip", Cracked), ("dial", Worn), ("prism", Worn), ("lever", Dry), ("top", Cracked), ("barrel", Dry)],
         alive: vec![
             ("shutter", Spin([0.0, 0.0, 4.0])), ("ring", Swing([0.0, 0.0, 0.4])), ("dial", Swing([0.0, 0.7, 0.0])), ("release", Bob([0.0, -0.04, 0.0])),
             ("lever", Swing([0.0, 0.6, 0.0])), (WHOLE, Bob([0.0, 0.03, 0.0])),

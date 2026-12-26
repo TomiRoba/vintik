@@ -35,11 +35,11 @@ pub fn level() -> Level {
         part("pack", "Battery", [0.62, 0.12, -0.14], BK, vec![
             plate(0.9, 0.86, 0.18, 0.08, TEAL, O), plate(0.6, 0.3, 0.02, 0.03, CREAM, [0.0, 0.1, -0.1]),
         ]).by(&["cover", "wire", "clamp"]).can(&[Worn]),
-        part("clamp", "Battery clamp", [0.62, 0.06, -0.26], BK, vec![plate(1.3, 0.2, 0.04, 0.05, STEEL, O)]).by(&["clamp1", "clamp2"]).can(&[Worn]),
+        part("clamp", "Battery clamp", [0.62, 0.06, -0.26], BK, vec![plate(1.3, 0.2, 0.04, 0.05, STEEL, O)]).by(&["clamp1", "clamp2"]).can(&[Worn, Slipped]),
         part("board", "Circuit board", [-0.72, -0.1, -0.08], BK, board(1.36, 1.06, -1.0)).by(&["cover", "wire", "board1", "board2", "board3"]).can(&[Joint, Worn]),
         plug("wire", "Battery plug", [-0.2, -0.32, -0.22], BK, ([0.4, -0.42, -0.1], [0.2, -0.62, -0.26], RED)).by(&["cover"]),
         part("cover", "Back cover", [0.0, 0.0, -0.35], BK, vec![plate(3.1, 1.6, 0.08, 0.4, PLUM, O), plate(1.2, 0.3, 0.04, 0.05, ROSE, [0.0, -0.4, -0.05])])
-            .by(&["back1", "back2", "back3", "back4", "card"]).can(&[Cracked]),
+            .by(&["back1", "back2", "back3", "back4", "card"]).can(&[Cracked, Hole]),
     ];
     parts.extend(screws("face", 0.07, &[[-1.0, 0.62, 0.28], [1.0, 0.62, 0.28], [1.0, -0.62, 0.28], [-0.92, -0.42, 0.28]], F));
     parts.extend(inner("board", 0.065, &[[-1.3, -0.52, -0.11], [-1.3, 0.32, -0.11], [-0.16, 0.32, -0.11]], BK, &["cover"]));
@@ -47,7 +47,7 @@ pub fn level() -> Level {
     parts.extend(screws("back", 0.09, &corners(1.2, 0.5, -0.4), BK));
     Level {
         id: "console", name: "Pocket console", place: (Surface::Terrazzo, 1), view: (-42.0, 10.0), size: 1.75, parts,
-        faults: vec![("window", Cracked), ("rubber2", Worn), ("display", Worn), ("board", Joint), ("pack", Worn), ("speaker", Worn), ("wire", Loose), ("cover", Cracked), ("button1", Worn), ("cross", Dry)],
+        faults: vec![("window", Cracked), ("rubber2", Worn), ("display", Worn), ("board", Joint), ("pack", Worn), ("clamp", Slipped), ("speaker", Worn), ("wire", Loose), ("cover", Cracked), ("button1", Worn), ("cross", Dry)],
         alive: vec![
             ("button1", Bob([0.0, 0.0, -0.05])), ("button2", Bob([0.0, 0.0, 0.05])), ("cross", Swing([0.12, 0.12, 0.0])), (WHOLE, Swing([0.0, 0.0, 0.05])),
         ],

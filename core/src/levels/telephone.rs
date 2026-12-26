@@ -34,14 +34,14 @@ pub fn level() -> Level {
         part("gong2", "Bell", [0.58, 0.32, -0.24], BK, gong()).fit("gong").by(&["nut2"]).can(&[Worn, Cracked]),
         part("clapper", "Clapper", [0.0, 0.12, -0.2], BK, vec![rod(0.04, 0.5, STEEL, [0.0, 0.1, 0.0], Y), ball(0.1, CORAL, [0.0, 0.34, 0.0]), rod(0.1, 0.12, DARK, [0.0, -0.12, 0.0], Z)])
             .by(&["yoke"]).can(&[Worn, Dry]),
-        part("yoke", "Clapper bridge", [0.0, -0.06, -0.32], BK, vec![plate(0.66, 0.16, 0.05, 0.06, STEEL, O)]).by(&["yoke1", "yoke2"]).can(&[Worn]),
+        part("yoke", "Clapper bridge", [0.0, -0.06, -0.32], BK, vec![plate(0.66, 0.16, 0.05, 0.06, STEEL, O)]).by(&["yoke1", "yoke2"]).can(&[Worn, Slipped]),
         part("coil", "Coil", [-0.55, -0.48, -0.22], BK, vec![
             rod(0.18, 0.7, 0xC4683F, O, X), rod(0.23, 0.07, DARK, [-0.38, 0.0, 0.0], X), rod(0.23, 0.07, DARK, [0.38, 0.0, 0.0], X),
-        ]).by(&["cover"]).can(&[Worn, Joint]),
+        ]).by(&["cover"]).can(&[Worn, Joint, Unwound]),
         part("board", "Circuit board", [0.52, -0.5, -0.08], BK, board(1.1, 0.5, -1.0)).by(&["wire", "board1", "board2"]).can(&[Joint, Worn]),
         plug("wire", "Line plug", [0.7, -0.45, -0.22], BK, ([1.1, -0.12, -0.08], [0.25, -0.2, -0.5], CORAL)).by(&["cover"]),
         part("cover", "Back cover", [0.0, 0.0, -0.6], BK, vec![plate(2.6, 1.8, 0.08, 0.3, DARK, O), plate(1.2, 0.3, 0.04, 0.06, SAND, [0.0, 0.3, -0.05])])
-            .by(&["back1", "back2", "back3", "back4"]).can(&[Cracked]),
+            .by(&["back1", "back2", "back3", "back4"]).can(&[Cracked, Hole]),
     ];
     parts.extend(inner("disc", 0.055, &[[-0.32, -0.05, 0.57], [0.32, -0.05, 0.57]], F, &["wheel"]));
     parts.push(screw("nut1", 0.075, [-0.58, 0.32, -0.46], BK).by(&["cover"]));
@@ -51,7 +51,7 @@ pub fn level() -> Level {
     parts.extend(screws("back", 0.1, &corners(1.1, 0.7, -0.65), BK));
     Level {
         id: "telephone", name: "Rotary telephone", place: (Surface::Parquet, 0), view: (-32.0, 18.0), size: 1.9, parts,
-        faults: vec![("wire", Loose), ("coil", Worn), ("disc", Worn), ("gong1", Worn), ("clapper", Worn), ("handset", Cracked), ("cap2", Joint), ("board", Joint), ("cap1", Worn), ("cover", Cracked), ("yoke", Worn), ("wheel", Cracked)],
+        faults: vec![("wire", Loose), ("coil", Unwound), ("disc", Worn), ("gong1", Worn), ("clapper", Worn), ("handset", Cracked), ("cap2", Joint), ("board", Joint), ("cap1", Worn), ("cover", Cracked), ("yoke", Slipped), ("wheel", Cracked)],
         alive: vec![
             ("wheel", Swing([0.0, 0.0, 1.4])), ("clapper", Swing([0.0, 0.0, 0.3])), ("handset", Bob([0.0, 0.05, 0.0])), ("cap1", Bob([0.0, 0.05, 0.0])), ("cap2", Bob([0.0, 0.05, 0.0])),
             (WHOLE, Swing([0.0, 0.0, 0.035])),

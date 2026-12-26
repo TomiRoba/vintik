@@ -39,10 +39,10 @@ pub fn level() -> Level {
         plug("wire", "Power plug", [0.12, 0.02, -0.25], BK, ([-0.85, -0.42, -0.1], [-0.2, 0.3, -0.36], CORAL)).by(&["cover"]),
         part("battery1", "Battery", [0.0, -0.52, -0.22], BK, battery(1.4, 0.16)).fit("battery").by(&["lid"]).can(&[Worn]),
         part("battery2", "Battery", [0.0, -0.94, -0.22], BK, battery(1.4, 0.16)).fit("battery").by(&["lid"]).can(&[Worn]),
-        part("lid", "Battery clamp", [0.0, -0.73, -0.41], BK, vec![plate(0.34, 0.92, 0.04, 0.08, MUSTARD, O)]).by(&["lid1", "lid2"]).can(&[Worn]),
+        part("lid", "Battery clamp", [0.0, -0.73, -0.41], BK, vec![plate(0.34, 0.92, 0.04, 0.08, MUSTARD, O)]).by(&["lid1", "lid2"]).can(&[Worn, Slipped]),
         part("cover", "Back cover", [0.0, 0.0, -0.52], BK, vec![
             plate(1.94, 2.6, 0.08, 0.2, NAVY, O), block(1.0, 0.05, 0.05, SKY, [0.0, -0.3, -0.04]), block(1.0, 0.05, 0.05, SKY, [0.0, -0.45, -0.04]),
-        ]).by(&["back1", "back2", "back3", "back4"]).can(&[Cracked]),
+        ]).by(&["back1", "back2", "back3", "back4"]).can(&[Cracked, Hole]),
     ];
     parts.extend(screws("front", 0.085, &corners(0.76, 1.08, 0.48), F));
     parts.extend(inner("head", 0.07, &[[-0.55, -0.66, 0.1], [0.15, -0.66, 0.1]], F, &["cassette"]));

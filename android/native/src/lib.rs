@@ -98,7 +98,7 @@ export!(Java_io_github_tomiroba_vintik_Native_frame(env, dt: jfloat) -> jint {
             bits |= match c {
                 _ if !a.settings.haptics => 0,
                 Cue::Snap | Cue::ScrewIn | Cue::ScrewOut | Cue::Refuse | Cue::Healed | Cue::Win => 4,
-                Cue::Tap | Cue::Pick | Cue::Drop | Cue::Ratchet(_) | Cue::Spot(_) | Cue::Oil | Cue::Solder | Cue::Wind => 2,
+                Cue::Tap | Cue::Pick | Cue::Drop | Cue::Ratchet(_) | Cue::Spot(_) | Cue::Oil | Cue::Solder | Cue::Wind | Cue::Stretch(_) => 2,
                 _ => 0,
             };
         }

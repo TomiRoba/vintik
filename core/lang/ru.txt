@@ -319,3 +319,10 @@ Front lens = Передняя линза
 # season
 
 # new faults and tools
+Patch roller = Валик для заплаток
+Tweezers = Пинцет
+Copper wire = Медная проволока
+Roll the patch flat over the hole, up to the corners = Раскатайте заплатку по дырке, до самых уголков
+Pull the end of the spring to its hook = Дотяните кончик пружины до крючка
+Circle around the coil to wind up the wire = Водите пальцем вокруг катушки, чтобы намотать провод
+Circle around the knob until the station comes in clearly = Крутите пальцем вокруг ручки, пока станция не зазвучит чисто

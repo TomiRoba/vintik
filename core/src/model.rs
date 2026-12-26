@@ -20,6 +20,14 @@ pub enum Fault {
     Joint,
     /// Wind the loose tape back up.
     Slack,
+    /// Roll a patch flat over the hole.
+    Hole,
+    /// Pull the end of the spring back to its hook.
+    Slipped,
+    /// Wind the wire around the coil again.
+    Unwound,
+    /// Turn the knob until the station is clear; the last thing to do.
+    Detuned,
 }
 
 impl Fault {
@@ -31,7 +39,8 @@ impl Fault {
             Fault::Dirty => 5,
             Fault::Dry => 3,
             Fault::Joint => 4,
-            Fault::Slack => 1,
+            Fault::Hole => 5,
+            Fault::Slack | Fault::Slipped | Fault::Unwound | Fault::Detuned => 1,
         }
     }
 
@@ -41,25 +50,30 @@ impl Fault {
             Fault::Dry => Some(0.7),
             Fault::Joint => Some(1.0),
             Fault::Slack => Some(3.4),
+            Fault::Unwound => Some(3.4),
+            Fault::Detuned => Some(3.0),
             _ => None,
         }
     }
 
     pub fn tool(self) -> Option<Tool> {
         match self {
-            Fault::Worn | Fault::Loose => None,
+            Fault::Worn | Fault::Loose | Fault::Detuned => None,
             Fault::Cracked => Some(Tool::Glue),
             Fault::Dirty => Some(Tool::Napkin),
             Fault::Dry => Some(Tool::Oil),
             Fault::Joint => Some(Tool::Iron),
             Fault::Slack => Some(Tool::Pencil),
+            Fault::Hole => Some(Tool::Roller),
+            Fault::Slipped => Some(Tool::Tweezers),
+            Fault::Unwound => Some(Tool::Spool),
         }
     }
 }
 
 /// What lies beside the object and is taken up when it is needed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tool { Driver, Glue, Napkin, Oil, Iron, Pencil }
+pub enum Tool { Driver, Glue, Napkin, Oil, Iron, Pencil, Roller, Tweezers, Spool }
 
 impl Tool {
     pub fn name(self) -> &'static str {
@@ -70,6 +84,9 @@ impl Tool {
             Tool::Oil => "Oil can",
             Tool::Iron => "Soldering iron",
             Tool::Pencil => "Pencil",
+            Tool::Roller => "Patch roller",
+            Tool::Tweezers => "Tweezers",
+            Tool::Spool => "Copper wire",
         }
     }
 }

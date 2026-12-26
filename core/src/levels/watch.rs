@@ -41,7 +41,7 @@ pub fn level() -> Level {
             .by(&["cock1"]),
         part("spring", "Mainspring", [-0.4, -0.42, -0.11], BK, coil(0.38, 0.12, RED)).by(&["back"]).can(&[Worn, Dry]),
         part("bridge", "Bridge", [0.0, 0.46, -0.25], BK, vec![plate(1.3, 0.26, 0.05, 0.12, STEEL, O), rod(0.06, 0.08, RED, [-0.34, -0.04, -0.02], Z), rod(0.06, 0.08, RED, [0.24, 0.0, -0.02], Z)])
-            .by(&["bridge1", "bridge2"]).can(&[Cracked]),
+            .by(&["bridge1", "bridge2"]).can(&[Cracked, Slipped]),
         part("back", "Case back", [0.0, 0.0, -0.36], BK, vec![rod(1.08, 0.07, BRASS, O, Z), hoop(0.6, 0.55, 0.04, SAND, [0.0, 0.0, -0.04], Z)])
             .by(&["back1", "back2", "back3", "back4"]).can(&[Cracked]),
     ];
