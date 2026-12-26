@@ -307,3 +307,15 @@ Mouthpiece = Микрофон трубки
 Clapper bridge = Держатель язычка
 Lamp housing = Кожух лампы
 Front lens = Передняя линза
+
+# paint
+
+# secrets
+
+# room
+
+# cat
+
+# season
+
+# new faults and tools

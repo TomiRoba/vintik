@@ -1,11 +1,11 @@
 //! Every text needs a translation in every language.
 
 use repair_core::lang::{Lang, LANGUAGES};
-use repair_core::{app, audio, levels, story, theme};
+use repair_core::{app, audio, cat, levels, paint, room, season, secrets, story, theme};
 
 #[test]
 fn everything_is_translated() {
-    let mut all: Vec<&str> = app::TEXTS.to_vec();
+    let mut all: Vec<&str> = [app::TEXTS, cat::TEXTS, paint::TEXTS, room::TEXTS, season::TEXTS, secrets::TEXTS].concat();
     all.extend(app::PEOPLE.iter().map(|w| w.name()));
     all.extend(theme::THEMES.iter().map(|t| t.name));
     all.extend(audio::TRACKS.iter().map(|t| t.name));

@@ -5,6 +5,7 @@ use crate::bench::{upload, Bench, Cue, Note, LOGO_DONE, LOGO_LANDS};
 use crate::canvas::{rect, Canvas, Face, Rect, DARK, LIGHT};
 use crate::faces;
 use crate::kit;
+use crate::keep::Keep;
 use crate::gfx::{Gfx, MeshId, Pass};
 use crate::lang::{Lang, LANGUAGES};
 use crate::levels;
@@ -89,6 +90,8 @@ pub struct App {
     /// Next chapter of the story.
     chapter: usize,
     mended: HashSet<String>,
+    /// Coins, purchases, paint and finds.
+    pub keep: Keep,
     size: (i32, i32),
     density: f32,
     insets: [f32; 4],
@@ -145,9 +148,10 @@ impl App {
             dark: num("dark", 0.0) > 0.0,
         };
         let mended: HashSet<String> = kv.get("mended").map(|m| m.split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
+        let keep = Keep::load(|k| kv.get(k).copied());
         App {
             gfx: None, canvas: Canvas::new(), bench: title_bench(), screen: Screen::Title, mode: Mode::Free(0), sheet: None, sheet_k: 0.0, closing: Sheet::Pause, screen_k: 0.0,
-            curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended,
+            curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep,
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
             slow: (0.0, 0), awake: 1.0, slider: None, painted: None, intro: 0.0, logo: vec![], faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
@@ -159,8 +163,8 @@ impl App {
         let mut mended: Vec<_> = self.mended.iter().map(String::as_str).collect();
         mended.sort_unstable();
         format!(
-            "music={}\nsound={}\ntrack={}\nmood={}\nwoman={}\nlang={}\nhaptics={}\ndark={}\nchapter={}\nmended={}\ntier={}\nwork={}\n",
-            s.music, s.sound, s.track, s.mood.map_or(-1, |m| m as i32), i32::from(s.woman), LANGUAGES[s.lang].code, i32::from(s.haptics), i32::from(s.dark), self.chapter, mended.join(","), self.tier, self.work
+            "music={}\nsound={}\ntrack={}\nmood={}\nwoman={}\nlang={}\nhaptics={}\ndark={}\nchapter={}\nmended={}\ntier={}\nwork={}\n{}",
+            s.music, s.sound, s.track, s.mood.map_or(-1, |m| m as i32), i32::from(s.woman), LANGUAGES[s.lang].code, i32::from(s.haptics), i32::from(s.dark), self.chapter, mended.join(","), self.tier, self.work, self.keep.save()
         )
     }
 
