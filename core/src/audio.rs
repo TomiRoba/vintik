@@ -191,6 +191,10 @@ impl Audio {
             Cue::Oil => { self.play(Sine, 0.0, (520.0, 1150.0), 0.004, 0.07, 0.24); self.play(Sine, 0.09, (700.0, 1500.0), 0.004, 0.05, 0.1) }
             Cue::Solder => { let f = self.rng.range(5200.0, 7000.0); self.play(Noise, 0.0, (f, f * 0.7), 0.06, 0.4, 0.13) }
             Cue::Wind => { let f = self.rng.range(1300.0, 1700.0); self.play(Noise, 0.0, (f * 2.0, f), 0.001, 0.03, 0.26); self.play(Sine, 0.0, (f * 0.3, f * 0.2), 0.002, 0.04, 0.1) }
+            Cue::Purr => for i in 0..22 {
+                let f = if i < 11 { 420.0 } else { 330.0 };
+                self.play(Noise, i as f32 * 0.045, (f, f * 0.6), 0.008, 0.03, 0.5 * (0.4 + 0.6 * (i as f32 / 21.0 * 3.1).sin()));
+            },
             Cue::Tool => { self.play(Sine, 0.22, (260.0, 170.0), 0.002, 0.08, 0.26); self.play(Noise, 0.22, (1400.0, 500.0), 0.002, 0.06, 0.16) }
         }
     }

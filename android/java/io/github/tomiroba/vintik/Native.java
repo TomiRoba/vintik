@@ -8,11 +8,14 @@ final class Native {
         System.loadLibrary("repair");
     }
 
-    static native void create(String locale, String save, int seed);
+    /** The date decides about the season, months count from 1. */
+    static native void create(String locale, String save, int seed, int month, int day);
     /** Returns an error message or null. */
     static native String attach();
     static native void resize(int w, int h, float density, float left, float top, float right, float bottom);
     static native int frame(float dt);
+    /** Seconds until the cat or the weather want a new picture, negative if they do not. */
+    static native float nap();
     static native float scale();
     static native void touch(int action, int id, float x, float y);
     static native boolean back();

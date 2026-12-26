@@ -1,6 +1,7 @@
 //! The workbench: shows a repair in three dimensions and lets fingers work on it.
 
 use crate::canvas::Canvas;
+use crate::cat::{self, Cat};
 use crate::gfx::{Draw, Gfx, Light, MeshId, Pass};
 use crate::kit;
 use crate::mesh::{cable, Mesh, Vertex};
@@ -17,7 +18,7 @@ pub enum Cue {
     Tap, Pick, Snap, Drop, Scrap, Refuse, Rub, Glue, Spot(u32), Healed,
     /// Clicks of a screw, 0 to 1 tells how tight it is.
     Ratchet(f32),
-    ScrewOut, ScrewIn, Ready, Voice(Voice), Win, Oil, Solder, Wind, Tool,
+    ScrewOut, ScrewIn, Ready, Voice(Voice), Win, Oil, Solder, Wind, Tool, Purr,
 }
 
 /// Messages shown on top of the bench.
@@ -88,6 +89,8 @@ struct Held {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Grab {
     None,
+    /// The finger is on the cat.
+    Stroke,
     /// Not decided yet: a tap, a pull or turning the object.
     Maybe { item: Option<ItemId>, start: Vec2 },
     Turn,
@@ -180,6 +183,7 @@ pub struct Bench {
     carton: Option<Pose>,
     jolt: f32,
     cloth: Cloth,
+    cat: Cat,
     /// Start of a touch that may become a tap on the finished object.
     tap: Option<Vec2>,
     still: f32,
@@ -270,7 +274,7 @@ impl Bench {
             repair, looks, views, tools: None, grab: Grab::None, pointer: Vec2::ZERO, second: None, yaw, pitch, aim: (pitch, yaw), spin: Vec2::ZERO, zoom: 1.0,
             idle_turn: false, tall: true, locked: false,
             cam: Camera { vp: Mat4::IDENTITY, inv: Mat4::IDENTITY, eye: Vec3::Y, w: 1.0, h: 1.0 },
-            dist: 10.0, homes, rack, dish: rest, mug: None, carton: None, jolt: 0.0, cloth: Cloth::default(), tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
+            dist: 10.0, homes, rack, dish: rest, mug: None, carton: None, jolt: 0.0, cloth: Cloth::default(), cat: Cat::default(), tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
             cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None,
         }
     }
@@ -280,6 +284,7 @@ impl Bench {
         for l in &mut self.looks {
             l.gpu = upload(gfx, &l.cpu);
         }
+        self.cat.attach(gfx);
         use kit::*;
         let m = |gfx: &mut Gfx, s: Vec<crate::model::Shape>| upload(gfx, &Mesh::build(&s));
         // Wide screens see a little more than the picture, whose border goes on there.
@@ -318,6 +323,7 @@ impl Bench {
         for l in &mut self.looks {
             l.gpu.drain(..).for_each(|m| gfx.remove(m.0));
         }
+        self.cat.release(gfx);
         if let Some(t) = self.tools.take() {
             for m in t.rack.into_iter().flatten().chain(t.dish).chain(t.mug).chain(t.carton).chain(t.tape).chain(t.drop) {
                 gfx.remove(m.0);
@@ -400,6 +406,8 @@ impl Bench {
             t.pose = t.home;
         }
 
+        self.cat.lie(self.cat_place(tall, u).map(|(n, k)| Mat4::from_scale_rotation_translation(Vec3::splat(k), Quat::from_rotation_y(0.12), at(n, 0.0))));
+
         let parts: Vec<usize> = (0..self.looks.len()).filter(|&i| { let p = self.repair.part(i); p.kind == Kind::Part && !p.fixed }).collect();
         let mut s = 1.0f32;
         loop {
@@ -417,6 +425,26 @@ impl Bench {
             }
             s *= 0.96;
         }
+    }
+
+    /// A free corner for the cat and its size there, `u` is the size of one unit on the screen.
+    fn cat_place(&self, tall: bool, u: Vec2) -> Option<(Vec2, f32)> {
+        let points = vec2(self.cam.w, self.cam.h) / self.density * 0.5;
+        let fit = |wide: f32, high: f32| (wide / (cat::ROOM.x * u.x)).min(high / (cat::ROOM.y * u.y)).min(1.1);
+        // Nothing else is on the table of the title screen.
+        if self.idle_turn {
+            return Some(if self.cam.w < self.cam.h { (vec2(-0.5, -0.4), fit(0.86, 0.3)) } else { (vec2(0.7, -0.55), fit(0.5, 0.5)) });
+        }
+        // Below the buttons, behind the object.
+        let (left, right, top, high) = if tall {
+            (0.2, 1.02, 1.0 - 82.0 / points.y, 0.24)
+        } else {
+            // Beside the pause button, above the tools.
+            (-1.0 + 74.0 / points.x, -(0.76 * self.cam.h / self.cam.w + 0.03).min(0.7) + 0.1, 0.97, 0.42)
+        };
+        let k = fit((right - left) * if tall { 0.75 } else { 1.0 }, high);
+        let half = cat::ROOM * k * u * 0.5;
+        (k > 0.4).then(|| (vec2(if tall { right - half.x } else { (left + right) * 0.5 }, top - half.y), k))
     }
 
     /// The tool that is being used right now.
@@ -689,6 +717,11 @@ impl Bench {
         self.spin = Vec2::ZERO;
         self.aim = (self.pitch, self.yaw);
         self.still = 0.0;
+        if self.cat.hit(self.cam.eye, self.cam.ray(px)) && self.pick(px).is_none() && self.pick_spot(px).is_none() {
+            self.grab = Grab::Stroke;
+            self.cat.stroke(&mut self.cues);
+            return;
+        }
         if self.locked || self.alive.is_some() {
             self.tap = Some(px);
             self.grab = Grab::Turn;
@@ -748,6 +781,7 @@ impl Bench {
         self.pointer = px;
         match self.grab {
             Grab::None => {}
+            Grab::Stroke => self.cat.stroke(&mut self.cues),
             Grab::Maybe { item, start } => {
                 if px.distance(start) < 8.0 * self.density {
                     return;
@@ -1137,7 +1171,17 @@ impl Bench {
                     let pose = self.views[i].pose;
                     self.pick(self.cam.project(pose.pos + pose.rot * grip * pose.scale)) != Some(i)
                 });
-                if hidden { self.turn_front(s) } else { self.face(s) }
+                if hidden {
+                    self.turn_front(s);
+                    // Something tall stands in front of a screw on top: bring it to the player's side.
+                    let (at, dir) = (self.repair.part(s).at, self.repair.part(s).dir);
+                    if dir[1] > 0.7 && at[0].hypot(at[2]) > 0.5 {
+                        let yaw = -at[0].atan2(at[2]);
+                        self.aim = (self.repair.level.view.0.to_radians(), yaw + ((self.yaw - yaw) / TAU).round() * TAU);
+                    }
+                } else {
+                    self.face(s);
+                }
             }
             Action::Install(_, s) => self.face(s),
             Action::Rub(i) => {
@@ -1228,6 +1272,7 @@ impl Bench {
             self.aim.1 = self.yaw;
         }
         self.sing(dt);
+        busy |= self.cat.update(dt, self.grab == Grab::None, &mut self.cues);
         if let Grab::Rub { item } = self.grab {
             self.hold_tool(item, dt);
         }
@@ -1525,6 +1570,7 @@ impl Bench {
                     if tool.kind == Tool::Napkin { lay(&[(t.napkin, Pass::Solid)], &tool.pose) } else { lay(mesh, &tool.pose) }
                 }
             }
+            self.cat.draws(&mut draws);
             let cables = self.repair.level.parts.iter().enumerate().filter_map(|(i, p)| Some((i, p.cable?)));
             for ((i, c), mesh) in cables.zip(&t.cable) {
                 if !self.visible(i) {
@@ -1542,7 +1588,24 @@ impl Bench {
         gfx.scene((self.cam.w as i32, self.cam.h as i32), self.cam.vp, self.cam.eye, &Self::light(theme), table, &draws, vec3(0.0, 0.6, 0.6), radius);
     }
 
+    /// Makes the cat do something at once, for screenshots.
+    pub fn wake_cat(&mut self, act: &str) {
+        self.cat.wake(act);
+    }
+
+    /// Whether something lives on the table even when the player rests.
+    pub fn lively(&self) -> bool {
+        self.cat.here()
+    }
+
+    /// Whether the cat is in the middle of something.
+    pub fn stirs(&self) -> bool {
+        self.cat.stirs()
+    }
+
     pub fn draw_sparks(&self, c: &mut Canvas) {
+        let s = c.s;
+        self.cat.draw_hearts(c, |p| self.cam.project(p) / s);
         for s in &self.sparks {
             let p = self.cam.project(s.pos) / c.s;
             if s.note {
@@ -1920,5 +1983,46 @@ mod tests {
     #[test]
     fn there_is_no_box_without_broken_parts() {
         assert!(camera(&[("glass", Fault::Dirty)]).carton.is_none());
+    }
+
+    /// The cat has its own corner, and whatever belongs to the repair wins over it.
+    #[test]
+    fn the_cat_is_never_in_the_way() {
+        let mut seen = 0;
+        for l in crate::levels::ALL {
+            for (w, h, density) in [(1080.0, 2340.0, 2.75), (480.0, 800.0, 1.41), (2340.0, 1080.0, 2.75), (1600.0, 1200.0, 2.14)] {
+                let level = l();
+                let faults = level.faults.clone();
+                let mut b = Bench::new(level, &faults);
+                b.resize(w, h, density);
+                let name = format!("{} on {w}x{h}", b.repair.level.id);
+                (0..60).for_each(|_| { b.update(1.0 / 60.0); });
+                seen += usize::from(b.cat.here());
+                let on = |b: &Bench, p: Vec3| b.cat.hit(b.cam.eye, b.cam.ray(b.cam.project(p)));
+                // Not over anything on the table.
+                for (i, (at, k)) in b.homes.iter().enumerate().filter(|(i, _)| b.repair.part(*i).kind == Kind::Part && !b.repair.part(*i).fixed) {
+                    assert!(!on(&b, *at + b.looks[i].rest * b.looks[i].center * *k), "{name}: over the place of {}", b.repair.part(i).id);
+                }
+                for p in b.rack.iter().map(|t| t.home.pos + t.home.rot * Vec3::Z * rack::tool(t.kind).1 * t.home.scale).chain([b.dish.pos]).chain(b.carton.map(|c| c.pos)) {
+                    assert!(!on(&b, p), "{name}: over a tool");
+                }
+                // Every place that can be picked works as if there was no cat, wherever the object is turned.
+                for (yaw, pitch) in [(0.4, -0.6), (1.5, 0.2)] {
+                    b.set_view(yaw, pitch);
+                    b.update(1.0 / 60.0);
+                    for x in 0..12 {
+                        for y in 0..12 {
+                            let px = vec2((x as f32 + 0.5) * w / 12.0, (y as f32 + 0.5) * h / 12.0);
+                            if b.pick(px).is_some() || b.pick_spot(px).is_some() {
+                                b.down(px);
+                                assert!(b.grab != Grab::Stroke, "{name}: strokes the cat instead");
+                                b.grab = Grab::None;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen >= crate::levels::count() * 3, "the cat has room only {seen} times");
     }
 }

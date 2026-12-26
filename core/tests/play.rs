@@ -206,3 +206,31 @@ fn the_logo_gives_way_to_the_title() {
     assert!(!app.back(), "the title comes by itself");
     assert!(app.settings.dark, "the dark theme is remembered");
 }
+
+/// The cat and the weather move a little for a while, then the phone may sleep.
+#[test]
+fn everything_comes_to_rest() {
+    let mut app = App::new("en", "", 1);
+    app.resize(1080, 2340, 2.75, [0.0; 4]);
+    app.set_date(1, 1);
+    app.start_free(0);
+    let (mut full, mut slow, mut time) = (0, 0, 0.0);
+    loop {
+        if app.frame(DT) {
+            full += 1;
+            time += DT;
+        } else if let Some(nap) = app.nap() {
+            // The shell waits and then asks for the next picture.
+            app.frame(nap);
+            slow += 1;
+            time += nap;
+        } else {
+            break;
+        }
+        assert!(time < 900.0, "it never rests: {full} quick and {slow} slow pictures");
+    }
+    println!("{full} quick and {slow} slow pictures in {time} seconds");
+    assert!(full < 600 && slow < 8000, "{full} quick and {slow} slow pictures");
+    app.touch(Touch::Down, 0, 500.0, 900.0);
+    assert!(app.frame(DT), "a touch wakes it up");
+}

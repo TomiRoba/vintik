@@ -6,6 +6,8 @@
 //!   --size 1080x2340 --lang ru --theme 0..4 --frames 60 --density 2.6
 //!   --level clock      opens an object in free mode, --chapter 0 one of the story
 //!   --steps 5          solves that many steps first, --turn yaw,pitch in degrees
+//!   --season winter|spring|summer|autumn   around New Year with --season holidays
+//!   --cat look|yawn|pat|pet   what the cat does
 //!   --work "clock|gear:Worn,hand:Dirty"  opens an object with these faults
 //!   --drag .4,.4,.5,.4  leaves a finger on the screen after moving it there
 //!   --dark              dark theme
@@ -191,6 +193,8 @@ impl ApplicationHandler for Shell {
         if let Some(m) = self.arg("--theme").and_then(|m| m.parse().ok()) {
             self.app.use_mood(m);
         }
+        let day = match self.arg("--season") { Some("winter") => 2, Some("spring") => 4, Some("summer") => 7, Some("autumn") => 10, Some("holidays") => 1, _ => 0 };
+        self.app.set_date(day, 1);
         self.gl = Some(Gl { window, surface, context });
         if let Some(path) = shot {
             self.prepare();
@@ -198,6 +202,10 @@ impl ApplicationHandler for Shell {
             let n = self.num("--frames", 60);
             self.run(n);
             self.drag();
+            if let Some(act) = self.arg("--cat").map(str::to_owned) {
+                self.app.bench().wake_cat(&act);
+                self.run(self.num("--after", 70));
+            }
             self.run(1);
             println!("{:.2} ms per frame, {} draw calls", start.elapsed().as_secs_f32() * 1000.0 / n.max(1) as f32, self.app.calls());
             self.shot(&path);
