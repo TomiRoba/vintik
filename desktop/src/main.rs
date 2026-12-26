@@ -6,7 +6,10 @@
 //!   --size 1080x2340 --lang ru --theme 0..4 --frames 60 --density 2.6
 //!   --level clock      opens an object in free mode, --chapter 0 one of the story
 //!   --steps 5          solves that many steps first, --turn yaw,pitch in degrees
-//!   --screen title|talk|work|tool|show|shelf|pause|win
+//!   --work "clock|gear:Worn,hand:Dirty"  opens an object with these faults
+//!   --drag .4,.4,.5,.4  leaves a finger on the screen after moving it there
+//!   --dark              dark theme
+//!   --screen intro|title|talk|work|tool|show|shelf|pause|win
 //! repair-desktop --shot out.png --size 1024x1024 --icon screw  draws an icon
 //! repair-desktop --lines ru            prints the lines of the story for recording
 //! repair-desktop --wav out.wav        writes a minute of music, --track 0..2
@@ -77,6 +80,10 @@ impl Shell {
                 self.app.skip_talk();
             }
         }
+        if self.arg("--work").is_some() {
+            self.app.carry_on();
+            self.run(60);
+        }
         for _ in 0..self.num("--steps", 0) {
             self.app.auto_step();
         }
@@ -85,6 +92,7 @@ impl Shell {
             self.app.bench().set_view(y.to_radians(), p.to_radians());
         }
         match screen.as_str() {
+            "intro" => self.app.play_intro(),
             "shelf" => self.app.open_shelf(),
             "pause" => {
                 self.app.check = Some(match self.arg("--check") {
@@ -128,6 +136,17 @@ impl Shell {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn drag(&mut self) {
+        let Some(v) = self.arg("--drag").map(|v| v.split(',').map(|v| v.parse::<f32>().expect("number")).collect::<Vec<_>>()) else { return };
+        let s = self.gl.as_ref().unwrap().window.inner_size();
+        let at = |k: f32| ((v[0] + (v[2] - v[0]) * k) * s.width as f32, (v[1] + (v[3] - v[1]) * k) * s.height as f32);
+        self.app.touch(Touch::Down, 0, at(0.0).0, at(0.0).1);
+        for i in 1..=40 {
+            self.run(1);
+            self.app.touch(Touch::Move, 0, at(i as f32 / 40.0).0, at(i as f32 / 40.0).1);
         }
     }
 
@@ -178,10 +197,15 @@ impl ApplicationHandler for Shell {
             let start = Instant::now();
             let n = self.num("--frames", 60);
             self.run(n);
+            self.drag();
+            self.run(1);
             println!("{:.2} ms per frame, {} draw calls", start.elapsed().as_secs_f32() * 1000.0 / n.max(1) as f32, self.app.calls());
             self.shot(&path);
             el.exit();
         } else {
+            if self.args.is_empty() {
+                self.app.play_intro();
+            }
             self.prepare();
         }
     }
@@ -270,7 +294,13 @@ fn main() {
         return lines(&code);
     }
     let lang = get("--lang").unwrap_or("en".into());
-    let save = get("--save").map(|s| s.replace(';', "\n")).unwrap_or_default();
+    let mut save = get("--save").map(|s| s.replace(';', "\n")).unwrap_or_default();
+    if let Some(w) = get("--work") {
+        save += &format!("\nwork=free|0|{w}|new");
+    }
+    if args.iter().any(|a| a == "--dark") {
+        save += "\ndark=1";
+    }
     let mut shell = Shell { app: App::new(&lang, &save, 12345), gl: None, args, last: Instant::now(), cursor: (0.0, 0.0) };
     EventLoop::new().unwrap().run_app(&mut shell).unwrap();
 }

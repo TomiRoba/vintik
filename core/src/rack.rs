@@ -23,12 +23,8 @@ pub fn tool(t: Tool) -> (Vec<Shape>, f32) {
             cone(0.02, 0.08, 0.3, BRASS, [0.0, 0.0, 0.16], Z), rod(0.13, 0.08, DARK, [0.0, 0.0, 0.33], Z), cone(0.13, 0.19, 0.16, CREAM, [0.0, 0.0, 0.45], Z),
             rod(0.19, 0.6, CREAM, [0.0, 0.0, 0.82], Z), rod(0.194, 0.26, MUSTARD, [0.0, 0.0, 0.8], Z), block(0.4, 0.07, 0.14, BRASS, [0.0, 0.0, 1.16]),
         ], 1.22),
-        // A folded square of linen; it lies flat and is moved by its middle.
-        Tool::Napkin => (vec![
-            plate(0.86, 0.86, 0.05, 0.06, WHITE, [0.0, 0.0, 0.03]), plate(0.8, 0.8, 0.05, 0.08, CREAM, [0.03, -0.02, 0.08]).turned(0.0, 0.0, 4.0),
-            block(0.72, 0.05, 0.02, CORAL, [0.03, 0.26, 0.11]).turned(0.0, 0.0, 4.0), block(0.72, 0.05, 0.02, CORAL, [0.04, -0.3, 0.11]).turned(0.0, 0.0, 4.0),
-            blob(0.2, [1.5, 0.35, 0.4], WHITE, [0.0, 0.05, 0.1]).turned(0.0, 0.0, 35.0),
-        ], 0.0),
+        // It lies flat and is moved by its middle. The cloth itself follows what is below it, see `Cloth`.
+        Tool::Napkin => (vec![], 0.0),
         Tool::Oil => (vec![
             cone(0.018, 0.055, 0.62, SILVER, [0.0, 0.0, 0.32], Z), cone(0.06, 0.24, 0.26, CORAL, [0.0, 0.0, 0.74], Z), rod(0.25, 0.46, CORAL, [0.0, 0.0, 1.08], Z),
             rod(0.256, 0.16, CREAM, [0.0, 0.0, 1.08], Z), rod(0.26, 0.05, DARK, [0.0, 0.0, 1.32], Z),
@@ -59,6 +55,74 @@ pub fn mug() -> Vec<Shape> {
         hoop(0.44, 0.36, 0.72, CREAM, [0.0, 0.37, 0.0], Y), rod(0.4, 0.06, CREAM, [0.0, 0.04, 0.0], Y), rod(0.37, 0.04, 0x8A4A32, [0.0, 0.62, 0.0], Y),
         torus(0.2, 0.055, CREAM, [-0.52, 0.36, 0.16], Z).turned(0.0, 18.0, 0.0), torus(0.4, 0.045, WHITE, [0.0, 0.73, 0.0], Y),
     ]
+}
+
+/// An open cardboard box for parts that are beyond repair. It stands on the table around the origin.
+pub fn carton() -> Vec<Shape> {
+    const OUT: u32 = 0xCB9E68;
+    const FLAP: u32 = 0xDBB280;
+    vec![
+        block(1.0, 0.04, 0.76, 0x9C7146, [0.0, 0.03, 0.0]),
+        block(1.0, 0.5, 0.05, OUT, [0.0, 0.26, 0.37]), block(1.0, 0.5, 0.05, OUT, [0.0, 0.26, -0.37]),
+        block(0.05, 0.5, 0.74, OUT, [0.48, 0.26, 0.0]), block(0.05, 0.5, 0.74, OUT, [-0.48, 0.26, 0.0]),
+        block(0.96, 0.035, 0.26, FLAP, [0.0, 0.44, 0.49]).turned(32.0, 0.0, 0.0), block(0.96, 0.035, 0.26, FLAP, [0.0, 0.57, -0.47]).turned(38.0, 0.0, 0.0),
+        block(0.24, 0.035, 0.7, FLAP, [0.58, 0.46, 0.0]).turned(0.0, 0.0, -28.0), block(0.24, 0.035, 0.7, FLAP, [-0.58, 0.46, 0.0]).turned(0.0, 0.0, 28.0),
+        block(0.17, 0.22, 0.02, CREAM, [0.0, 0.16, 0.396]),
+    ]
+}
+
+/// A big screw, almost driven in, that throws a long shadow.
+pub fn logo(metal: u32, edge: u32, slot: u32) -> Vec<Shape> {
+    let turn = [-9.0, 0.0, 13.0];
+    // Everything follows the axis of the leaning screw.
+    let axis = logo_axis;
+    let tilt = |s: Shape| s.turned(turn[0], turn[1], turn[2]);
+    let mut v = vec![
+        tilt(rod(0.42, 1.7, STEEL, axis(0.6), Y)),
+        tilt(cone(0.45, 1.12, 0.42, metal, axis(1.5), Y)),
+        tilt(rod(1.2, 0.2, metal, axis(1.81), Y)),
+        tilt(blob(1.12, [1.0, 0.2, 1.0], edge, axis(1.89))),
+    ];
+    // The slot follows the dome.
+    for i in -6..=6 {
+        let x = i as f32 * 0.115;
+        let y = 1.89 + 0.224 * (1.0 - (x / 1.12).powi(2)).sqrt() - 0.012;
+        let lean = -(x / 1.12 * 0.2 / (1.0 - (x / 1.12).powi(2)).sqrt()).atan().to_degrees();
+        let (up, right, front) = (axis(1.0), leaning([1.0, 0.0, 0.0], turn), leaning([0.0, 0.0, 1.0], turn));
+        let at = |side: [f32; 3]| [0, 1, 2].map(|k| up[k] * y + side[k] * x);
+        v.push(block(0.15, 0.06, 0.34, slot, at(right)).turned(turn[0], turn[1], turn[2] + lean));
+        v.push(block(0.34, 0.06, 0.15, slot, at(front)).turned(turn[0] - lean, turn[1], turn[2]));
+    }
+    for i in 0..5 {
+        v.push(tilt(torus(0.46, 0.085, SILVER, axis(0.08 + i as f32 * 0.29), Y)));
+    }
+    v
+}
+
+/// A direction leaning like the screw.
+fn leaning(v: V3, turn: V3) -> V3 {
+    use glam::{EulerRot, Quat, Vec3};
+    let [x, y, z] = turn.map(f32::to_radians);
+    (Quat::from_euler(EulerRot::XYZ, x, y, z) * Vec3::from(v)).into()
+}
+
+/// The point at this height on the axis of the leaning screw.
+pub fn logo_axis(y: f32) -> V3 {
+    let (a, b) = (13f32.to_radians(), -9f32.to_radians());
+    [-a.sin() * y, y * a.cos() * b.cos(), y * b.sin()]
+}
+
+/// How far the screw of the logo turns into the table when the game starts.
+pub const LOGO_DEPTH: f32 = 0.95;
+
+/// The part of the thread that ends up below the table.
+pub fn logo_thread() -> Vec<Shape> {
+    let tilt = |s: Shape| s.turned(-9.0, 0.0, 13.0);
+    let mut v = vec![tilt(rod(0.42, LOGO_DEPTH + 0.1, STEEL, logo_axis(-0.2 - LOGO_DEPTH * 0.5), Y)), tilt(cone(0.05, 0.42, 0.4, STEEL, logo_axis(-0.43 - LOGO_DEPTH), Y))];
+    for i in 1..4 {
+        v.push(tilt(torus(0.46, 0.085, SILVER, logo_axis(0.08 - i as f32 * 0.29), Y)));
+    }
+    v
 }
 
 /// Pulled out tape in loops around the origin, facing +Z.

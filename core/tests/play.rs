@@ -189,3 +189,20 @@ fn only_a_player_who_asked_hears_about_updates() {
     app.checked(Check::Latest("0.2.1".into()));
     assert_eq!(app.check, Some(Check::Latest("0.2.1".into())));
 }
+
+#[test]
+fn the_logo_gives_way_to_the_title() {
+    let mut app = App::new("ru", "dark=1", 1);
+    app.play_intro();
+    app.resize(1080, 2340, 2.75, [0.0; 4]);
+    (0..60).for_each(|_| { app.frame(DT); });
+    // Back during the logo opens the title, only there it closes the game.
+    assert!(app.back());
+    (0..60).for_each(|_| { app.frame(DT); });
+    assert!(!app.back());
+
+    app.play_intro();
+    (0..240).for_each(|_| { app.frame(DT); });
+    assert!(!app.back(), "the title comes by itself");
+    assert!(app.settings.dark, "the dark theme is remembered");
+}

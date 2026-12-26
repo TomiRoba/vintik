@@ -1,23 +1,25 @@
 //! Screens, menus, settings and saving.
 
 use crate::audio::TRACKS;
-use crate::bench::{Bench, Cue, Note};
-use crate::canvas::{rect, Canvas, Face, Rect};
+use crate::bench::{upload, Bench, Cue, Note, LOGO_DONE, LOGO_LANDS};
+use crate::canvas::{rect, Canvas, Face, Rect, DARK, LIGHT};
 use crate::faces;
-use crate::gfx::Gfx;
+use crate::kit;
+use crate::gfx::{Gfx, MeshId, Pass};
 use crate::lang::{Lang, LANGUAGES};
 use crate::levels;
+use crate::mesh::Mesh;
 use crate::model::{Fault, Kind, Tool};
+use crate::rack;
 use crate::repair::{random_faults, Action, Rng};
 use crate::story::{self, Who, CHAPTERS};
 use crate::theme::{self, Surface, THEMES};
 use glam::{vec2, Vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-pub const PAPER: u32 = 0xFFF8EA;
-pub const INK: u32 = 0x3A2F3C;
-pub const SOFT: u32 = 0x85747C;
-const LINE: u32 = 0xEBDDC6;
+/// Always light and always dark, for what lies directly on the table.
+const PAPER: u32 = LIGHT.paper;
+const INK: u32 = LIGHT.ink;
 
 /// Name of the game on the title screen; the Android name is in `android/res/values/config.xml`.
 pub const TITLE: &str = "Vintik";
@@ -27,6 +29,8 @@ pub enum Touch { Down, Move, Up, Cancel }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Screen {
+    /// The screw of the logo turns into the table.
+    Intro,
     Title,
     Talk { outro: bool, line: usize },
     Work,
@@ -63,6 +67,8 @@ pub struct Settings {
     pub woman: bool,
     pub lang: usize,
     pub haptics: bool,
+    /// Evening in the workshop, and dark cards.
+    pub dark: bool,
 }
 
 pub struct App {
@@ -106,7 +112,10 @@ pub struct App {
     awake: f32,
     slider: Option<u32>,
     /// What the table shows at the moment.
-    painted: Option<(usize, Surface)>,
+    painted: Option<(usize, Surface, bool)>,
+    /// Seconds since the logo appeared, and its meshes.
+    intro: f32,
+    logo: Vec<(MeshId, Pass)>,
     faults: Vec<(String, Fault)>,
     /// A repair that was put aside, see `keep_work`.
     work: String,
@@ -133,6 +142,7 @@ impl App {
             woman: num("woman", 1.0) > 0.0,
             lang: Lang::find(kv.get("lang").unwrap_or(&locale)),
             haptics: num("haptics", 1.0) > 0.0,
+            dark: num("dark", 0.0) > 0.0,
         };
         let mended: HashSet<String> = kv.get("mended").map(|m| m.split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
         App {
@@ -140,7 +150,7 @@ impl App {
             curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended,
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
-            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
+            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, intro: 0.0, logo: vec![], faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
         }
     }
 
@@ -149,8 +159,8 @@ impl App {
         let mut mended: Vec<_> = self.mended.iter().map(String::as_str).collect();
         mended.sort_unstable();
         format!(
-            "music={}\nsound={}\ntrack={}\nmood={}\nwoman={}\nlang={}\nhaptics={}\nchapter={}\nmended={}\ntier={}\nwork={}\n",
-            s.music, s.sound, s.track, s.mood.map_or(-1, |m| m as i32), i32::from(s.woman), LANGUAGES[s.lang].code, i32::from(s.haptics), self.chapter, mended.join(","), self.tier, self.work
+            "music={}\nsound={}\ntrack={}\nmood={}\nwoman={}\nlang={}\nhaptics={}\ndark={}\nchapter={}\nmended={}\ntier={}\nwork={}\n",
+            s.music, s.sound, s.track, s.mood.map_or(-1, |m| m as i32), i32::from(s.woman), LANGUAGES[s.lang].code, i32::from(s.haptics), i32::from(s.dark), self.chapter, mended.join(","), self.tier, self.work
         )
     }
 
@@ -163,14 +173,20 @@ impl App {
     /// A context with OpenGL ES 2.0 has to be current. Everything is created anew.
     pub unsafe fn attach(&mut self, gl: glow::Context) -> Result<(), String> {
         let mut gfx = Gfx::new(gl, self.tier)?;
-        let (t, surface) = self.place();
-        gfx.paint_table(&theme::table(&THEMES[t], surface));
-        self.painted = Some((t, surface));
+        self.painted = None;
+        self.logo.clear();
         self.bench.attach(&mut gfx);
         self.canvas.forget_glyphs();
         self.gfx = Some(gfx);
-        self.dirty = true;
+        self.paint();
         Ok(())
+    }
+
+    /// Starts with the logo. Any touch skips it.
+    pub fn play_intro(&mut self) {
+        self.go(Screen::Intro);
+        self.intro = 0.0;
+        self.paint();
     }
 
     /// Size in pixels, pixels per point and covered borders (left, top, right, bottom) in pixels.
@@ -305,20 +321,26 @@ impl App {
 
     /// Mood and table of what is on the bench.
     fn place(&self) -> (usize, Surface) {
+        if self.screen == Screen::Intro {
+            // The table of the icon.
+            return (1, Surface::Tiles);
+        }
         let (surface, mood) = self.bench.repair.level.place;
         (self.settings.mood.unwrap_or(mood), surface)
     }
 
-    fn mood(&self) -> &'static theme::Theme {
-        &THEMES[self.place().0]
+    fn mood(&self) -> theme::Theme {
+        let t = THEMES[self.place().0];
+        if self.settings.dark { t.night() } else { t }
     }
 
     fn paint(&mut self) {
         let (t, surface) = self.place();
-        if self.painted != Some((t, surface)) {
+        let (now, mood) = (Some((t, surface, self.settings.dark)), self.mood());
+        if self.painted != now {
             if let Some(g) = &mut self.gfx {
-                g.paint_table(&theme::table(&THEMES[t], surface));
-                self.painted = Some((t, surface));
+                g.paint_table(&theme::table(&mood, surface));
+                self.painted = now;
             }
         }
         self.dirty = true;
@@ -450,6 +472,26 @@ impl App {
         if self.dragging.is_none() {
             self.scroll.0 += self.scroll.1 * dt;
             self.scroll.1 *= (-dt * 4.0).exp();
+        }
+        if self.screen == Screen::Intro {
+            let (old, now) = (self.intro, self.intro + dt);
+            self.intro = now;
+            let passed = |t: f32| old < t && now >= t;
+            if passed(LOGO_LANDS) {
+                self.cues.push(Cue::Drop);
+            }
+            for i in 1..6 {
+                if passed(LOGO_LANDS + (LOGO_DONE - LOGO_LANDS) * i as f32 / 6.0) {
+                    self.cues.push(Cue::Ratchet(i as f32 / 6.0));
+                }
+            }
+            if passed(LOGO_DONE - 0.08) {
+                self.cues.push(Cue::ScrewIn);
+            }
+            if now > 2.7 && self.curtain.is_none() {
+                self.curtain = Some((0.0, None));
+            }
+            busy = true;
         }
         if let Some((k, to)) = self.curtain {
             let next = k + dt * 2.6;
@@ -611,11 +653,24 @@ impl App {
                 self.dirty = true;
             }
         }
-        self.bench.draw(&mut gfx, self.mood());
+        if self.screen == Screen::Intro {
+            if self.logo.is_empty() {
+                let shapes: Vec<_> = rack::logo(kit::CREAM, kit::WHITE, kit::NAVY).into_iter().chain(rack::logo_thread()).collect();
+                self.logo = upload(&mut gfx, &Mesh::build(&shapes));
+            }
+            Bench::logo(&mut gfx, &self.mood(), &self.logo, self.bench.table(), self.size, self.intro);
+        } else {
+            self.logo.drain(..).for_each(|m| gfx.remove(m.0));
+            self.bench.draw(&mut gfx, &self.mood());
+        }
         let mut c = std::mem::take(&mut self.canvas);
         c.begin();
-        self.bench.draw_sparks(&mut c);
+        c.look = if self.settings.dark { DARK } else { LIGHT };
+        if self.screen != Screen::Intro {
+            self.bench.draw_sparks(&mut c);
+        }
         match self.screen {
+            Screen::Intro => self.intro(&mut c),
             Screen::Title => {
                 c.block(self.sheet.is_some());
                 self.title(&mut c);
@@ -654,7 +709,7 @@ impl App {
         if held {
             c.zoom = (old.0 * 0.96, r.center());
         }
-        let (back, ink) = if main { (self.accent(), 0xFFFFFF) } else { (PAPER, INK) };
+        let (back, ink) = if main { (self.accent(), 0xFFFFFF) } else { (c.look.paper, c.look.ink) };
         c.shadow(r, r.h * 0.5, 9.0, 0.22);
         c.rrect(r, r.h * 0.5, back, 1.0);
         let size = c.fit(Face::Bold, 17.0, r.w - 28.0, label);
@@ -674,13 +729,36 @@ impl App {
             c.zoom = (0.92, at);
         }
         c.shadow(r, 23.0, 8.0, 0.22);
-        c.circle(at, 23.0, PAPER, 1.0);
-        icon.draw(c, at, INK);
+        c.circle(at, 23.0, c.look.paper, 1.0);
+        icon.draw(c, at, c.look.ink);
         c.zoom = old;
         if tap {
             self.cues.push(Cue::Tap);
         }
         tap
+    }
+
+    /// The name of the game below the screw, one letter after the other.
+    fn intro(&mut self, c: &mut Canvas) {
+        let s = c.safe;
+        let tall = c.size.y > c.size.x;
+        let name = self.lang.t(TITLE).to_string();
+        let size = c.fit(Face::Heading, if tall { 76.0 } else { 60.0 }, s.w - 60.0, &name);
+        let mut x = (c.size.x - c.width(Face::Heading, size, &name)) * 0.5;
+        let y = c.size.y * if tall { 0.7 } else { 0.9 };
+        for (i, ch) in name.chars().enumerate() {
+            let ch = ch.to_string();
+            let k = ((self.intro - LOGO_DONE + 0.3 - i as f32 * 0.06) / 0.4).clamp(0.0, 1.0);
+            // A little too far, then back.
+            let rise = 1.0 + 2.7 * (k - 1.0).powi(3) + 1.7 * (k - 1.0).powi(2);
+            for (dy, color, a) in [(4.0, INK, 0.35), (2.0, INK, 0.35), (0.0, PAPER, 1.0)] {
+                c.text(Face::Heading, size, x, y + dy + (1.0 - rise) * 46.0, 0.0, &ch, color, a * (k * 2.5).min(1.0));
+            }
+            x += c.width(Face::Heading, size, &ch);
+        }
+        if c.press(5, rect(0.0, 0.0, c.size.x, c.size.y)).0 && self.curtain.is_none() {
+            self.curtain = Some((0.0, None));
+        }
     }
 
     fn title(&mut self, c: &mut Canvas) {
@@ -754,9 +832,9 @@ impl App {
             let card = c.width(Face::Heading, size, title).max(110.0) + 52.0;
             let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, s.y + if below { 72.0 } else { 18.0 }, card, 78.0);
             c.shadow(r, 20.0, 12.0, 0.2);
-            c.rrect(r, 20.0, PAPER, 1.0);
-            c.text(Face::Body, 13.0, r.center().x, r.y + 25.0, 0.5, &head, SOFT, 1.0);
-            c.text(Face::Heading, size, r.center().x, r.y + 57.0, 0.5, title, INK, 1.0);
+            c.rrect(r, 20.0, c.look.paper, 1.0);
+            c.text(Face::Body, 13.0, r.center().x, r.y + 25.0, 0.5, &head, c.look.soft, 1.0);
+            c.text(Face::Heading, size, r.center().x, r.y + 57.0, 0.5, title, c.look.ink, 1.0);
         }
         c.alpha = 1.0;
         let text = self.lang.t(text);
@@ -766,17 +844,17 @@ impl App {
         let rise = if line == 0 { (1.0 - k) * 60.0 } else { 0.0 };
         let r = rect(left, s.y + s.h - h - 14.0 + rise, w, h);
         c.shadow(r, 26.0, 16.0, 0.28);
-        c.rrect(r, 26.0, PAPER, 1.0);
+        c.rrect(r, 26.0, c.look.paper, 1.0);
         let pop = if line == 0 { 1.0 } else { 1.0 + 0.05 * (1.0 - k) };
         faces::draw(c, who, vec2(r.x + 14.0 + side * 0.5, r.y + r.h * 0.5), side * 0.5 * pop, self.settings.woman, self.time);
         let name = self.lang.t(who.name());
         let size = c.fit(Face::Bold, 14.0, w - side - 38.0, name);
         c.text(Face::Bold, size, r.x + side + 26.0, r.y + 30.0, 0.0, name, self.accent(), 1.0);
         c.alpha = 0.25 + 0.75 * k;
-        c.paragraph(Face::Body, 17.0, rect(r.x + side + 26.0, r.y + 36.0, w - side - 34.0, 0.0), 0.0, text, INK, 1.0);
+        c.paragraph(Face::Body, 17.0, rect(r.x + side + 26.0, r.y + 36.0, w - side - 34.0, 0.0), 0.0, text, c.look.ink, 1.0);
         c.alpha = 1.0;
         for i in 0..lines.len() {
-            c.circle(vec2(r.x + r.w - 20.0 - (lines.len() - 1 - i) as f32 * 11.0, r.y + r.h - 16.0), if i == line { 3.6 } else { 2.6 }, if i == line { self.accent() } else { LINE }, 1.0);
+            c.circle(vec2(r.x + r.w - 20.0 - (lines.len() - 1 - i) as f32 * 11.0, r.y + r.h - 16.0), if i == line { 3.6 } else { 2.6 }, if i == line { self.accent() } else { c.look.line }, 1.0);
         }
         let skip = vec2(s.x + s.w - 34.0, s.y + 38.0);
         let skipped = self.icon(c, 10, skip, Icon::Skip);
@@ -821,10 +899,10 @@ impl App {
         let wide = c.width(Face::Heading, size, name).max(104.0) + 28.0;
         let card = rect(mid - wide * 0.5, s.y + 13.0, wide, 46.0);
         c.shadow(card, 23.0, 8.0, 0.2);
-        c.rrect(card, 23.0, PAPER, 1.0);
-        c.text(Face::Heading, size, mid, s.y + 35.0, 0.5, name, INK, 1.0);
+        c.rrect(card, 23.0, c.look.paper, 1.0);
+        c.text(Face::Heading, size, mid, s.y + 35.0, 0.5, name, c.look.ink, 1.0);
         let bar = rect(mid - 46.0, s.y + 45.0, 92.0, 5.0);
-        c.rrect(bar, 2.5, INK, 0.16);
+        c.rrect(bar, 2.5, c.look.ink, 0.16);
         c.rrect(rect(bar.x, bar.y, (bar.w * self.bench.repair.progress()).max(5.0), 5.0), 2.5, self.accent(), 1.0);
 
         if let (Some(t), true) = (self.tool.0, self.tool.1 > 0.0) {
@@ -861,7 +939,7 @@ impl App {
             }).into(),
             Action::Remove(s) => match r.part(s).kind {
                 Kind::Screw => l.t("Hold your finger on the screw to undo it").into(),
-                _ if r.slots[s].item.is_some_and(|i| r.items[i].worn) => l.with("Broken: {}. Pull it out", r.part(s).name),
+                _ if r.slots[s].item.is_some_and(|i| r.items[i].worn) => l.with("Broken: {}. Pull it out, it goes into the box", r.part(s).name),
                 _ => l.with("Pull this out: {}", r.part(s).name),
             },
             Action::Install(_, s) => match r.part(s).kind {
@@ -882,12 +960,12 @@ impl App {
         let old = c.alpha;
         c.alpha *= a;
         c.shadow(r, 19.0, 9.0, 0.22);
-        c.rrect(r, 19.0, PAPER, 1.0);
+        c.rrect(r, 19.0, c.look.paper, 1.0);
         let m = vec2(r.x + 25.0, r.center().y);
         let at = |x: f32, y: f32| m + vec2(x, y);
         match t {
             Tool::Napkin => {
-                c.rrect(rect(m.x - 9.0, m.y - 9.0, 18.0, 18.0), 3.0, LINE, 1.0);
+                c.rrect(rect(m.x - 9.0, m.y - 9.0, 18.0, 18.0), 3.0, LIGHT.line, 1.0);
                 c.line(at(-7.0, 4.5), at(7.0, 4.5), 2.0, 0xE2725B, 1.0);
                 c.line(at(-7.0, -4.5), at(7.0, -4.5), 2.0, 0xE2725B, 1.0);
             }
@@ -902,7 +980,7 @@ impl App {
                 c.line(at(0.0, 0.0), at(-7.0, 7.0), if t == Tool::Pencil { 4.0 } else { 7.0 }, col, 1.0);
             }
         }
-        c.text(Face::Bold, 15.0, r.x + 44.0, r.center().y + 5.3, 0.0, name, INK, 1.0);
+        c.text(Face::Bold, 15.0, r.x + 44.0, r.center().y + 5.3, 0.0, name, c.look.ink, 1.0);
         c.alpha = old;
     }
 
@@ -921,8 +999,8 @@ impl App {
         let beside = s.w > s.h * 1.3;
         let r = rect(if beside { s.x + 18.0 } else { s.x + (s.w - w) * 0.5 }, s.y + 18.0 - (1.0 - k) * 24.0, w, 80.0);
         c.shadow(r, 22.0, 12.0, 0.22);
-        c.rrect(r, 22.0, PAPER, 1.0);
-        c.text(Face::Heading, size, r.center().x, r.y + 38.0, 0.5, name, INK, 1.0);
+        c.rrect(r, 22.0, c.look.paper, 1.0);
+        c.text(Face::Heading, size, r.center().x, r.y + 38.0, 0.5, name, c.look.ink, 1.0);
         c.text(Face::Bold, 14.0, r.center().x, r.y + 62.0, 0.5, line, self.accent(), 1.0);
         let done = done_button(c);
         let tip = self.lang.t("Drag to look around, tap it to hear it again");
@@ -968,7 +1046,7 @@ impl App {
         let s = c.safe;
         let k = ease(self.screen_k);
         c.alpha = k;
-        c.rrect(rect(-4.0, -4.0, c.size.x + 8.0, c.size.y + 8.0), 0.0, 0xF7EAD3, 1.0);
+        c.rrect(rect(-4.0, -4.0, c.size.x + 8.0, c.size.y + 8.0), 0.0, c.look.wall, 1.0);
         let n = levels::count();
         let columns = f32::max(((s.w - 20.0) / 172.0).floor(), 2.0);
         let gap = 14.0;
@@ -984,9 +1062,9 @@ impl App {
             self.scroll.0 = self.scroll.0.clamp(-50.0, max + 50.0);
         }
         let y0 = -self.scroll.0;
-        c.text(Face::Heading, 34.0, s.x + 78.0, s.y + 48.0 + y0, 0.0, self.lang.t("Workshop"), INK, 1.0);
+        c.text(Face::Heading, 34.0, s.x + 78.0, s.y + 48.0 + y0, 0.0, self.lang.t("Workshop"), c.look.ink, 1.0);
         let count = format!("{} {} / {}", self.lang.t("Mended:"), self.mended.len(), n);
-        c.text(Face::Body, 15.0, s.x + 79.0, s.y + 72.0 + y0, 0.0, &count, SOFT, 1.0);
+        c.text(Face::Body, 15.0, s.x + 79.0, s.y + 72.0 + y0, 0.0, &count, c.look.soft, 1.0);
         let surprise = rect(s.x + 16.0, s.y + 92.0 + y0, (s.w - 32.0).min(360.0), 46.0);
         if self.button(c, 40, surprise, "Surprise me", true) {
             let last = if let Mode::Free(i) | Mode::Look(i) = self.mode { i } else { n };
@@ -1011,8 +1089,9 @@ impl App {
             }
             let level = levels::ALL[i]();
             c.shadow(r, 22.0, 8.0, 0.14);
-            c.rrect(r, 22.0, PAPER, 1.0);
+            c.rrect(r, 22.0, c.look.paper, 1.0);
             let back = [0xBFE0D3, 0xF6D3B4, 0xD9CDE8, 0xF6E2A6, 0xC4DDEB, 0xF3C5BC][i % 6];
+            let back = if self.settings.dark { theme::blend(back, c.look.wall, 0.62) } else { back };
             c.rrect(rect(r.x + 8.0, r.y + 8.0, w - 16.0, h - 50.0), 16.0, back, 1.0);
             if gfx.has_picture(i) {
                 let d = (h - 40.0).min(w + 6.0);
@@ -1020,7 +1099,7 @@ impl App {
             }
             let name = self.lang.t(level.name);
             let size = c.fit(Face::Bold, 15.0, w - if done { 52.0 } else { 26.0 }, name);
-            c.text(Face::Bold, size, r.x + 15.0, r.y + h - 17.0, 0.0, name, INK, 1.0);
+            c.text(Face::Bold, size, r.x + 15.0, r.y + h - 17.0, 0.0, name, c.look.ink, 1.0);
             if done {
                 let p = vec2(r.x + w - 23.0, r.y + h - 22.0);
                 c.circle(p, 10.0, 0x5C9A62, 1.0);
@@ -1028,8 +1107,8 @@ impl App {
                 c.line(p + vec2(-1.0, 3.5), p + vec2(4.5, -3.0), 2.2, 0xFFFFFF, 1.0);
             }
             if done {
-                c.circle(eye, 16.0, PAPER, 0.92);
-                Icon::Eye.draw(c, eye, INK);
+                c.circle(eye, 16.0, c.look.paper, 0.92);
+                Icon::Eye.draw(c, eye, c.look.ink);
             }
             c.zoom = (1.0, Vec2::ZERO);
             if look {
@@ -1072,11 +1151,11 @@ impl App {
         let h = 196.0;
         let r = rect(if beside { s.x + 14.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - h - 18.0, w, h);
         c.shadow(r, 28.0, 18.0, 0.3);
-        c.rrect(r, 28.0, PAPER, 1.0);
+        c.rrect(r, 28.0, c.look.paper, 1.0);
         let over = matches!(self.mode, Mode::Story(i) if i + 1 >= CHAPTERS.len());
         let title = self.lang.t(if over { "The end, for now" } else { "Good as new!" });
         let size = c.fit(Face::Heading, 28.0, w - 40.0, title);
-        c.text(Face::Heading, size, r.center().x, r.y + 44.0, 0.5, title, INK, 1.0);
+        c.text(Face::Heading, size, r.center().x, r.y + 44.0, 0.5, title, c.look.ink, 1.0);
         let main = rect(r.x + 20.0, r.y + 66.0, w - 40.0, 50.0);
         let second = rect(r.x + 20.0, r.y + 126.0, w - 40.0, 50.0);
         let closing = self.sheet.is_none();
@@ -1109,7 +1188,7 @@ impl App {
         let w = if wide { 680.0 } else { (s.w - 24.0).min(400.0) };
         let half = if wide { (w - 60.0) * 0.5 } else { w - 40.0 };
         let left: f32 = if playing { 262.0 } else { 146.0 };
-        let right = if self.check.is_some() { 370.0 } else { 324.0 };
+        let right = if self.check.is_some() { 416.0 } else { 370.0 };
         let h = if wide { left.max(right) + 44.0 } else { left + right };
         // Small screens get a smaller sheet instead of a scrolling one.
         let fit = ((s.h - 12.0) / h).min(1.0);
@@ -1119,11 +1198,11 @@ impl App {
         c.zoom = (fit, r.center());
         c.pointer.pos = (pointer - r.center() - c.shift) / fit + r.center() + c.shift;
         c.shadow(r, 28.0, 20.0, 0.35);
-        c.rrect(r, 28.0, PAPER, 1.0);
+        c.rrect(r, 28.0, c.look.paper, 1.0);
 
         let x = r.x + 20.0;
         let mut y = r.y + 20.0;
-        c.text(Face::Heading, 28.0, x + 2.0, y + 26.0, 0.0, self.lang.t(if playing { "Tea break" } else { "Settings" }), INK, 1.0);
+        c.text(Face::Heading, 28.0, x + 2.0, y + 26.0, 0.0, self.lang.t(if playing { "Tea break" } else { "Settings" }), c.look.ink, 1.0);
         y += 46.0;
         if self.button(c, 60, rect(x, y, half, 48.0), if playing { "Carry on" } else { "Done" }, true) {
             self.sheet = None;
@@ -1141,11 +1220,11 @@ impl App {
             y += 56.0;
         }
         let (x, mut y) = if wide { (x + half + 20.0, r.y + 24.0) } else { (x, y + 4.0) };
-        let label = |c: &mut Canvas, y: f32, t: &str| c.text(Face::Bold, 14.0, x + 2.0, y + 13.0, 0.0, t, SOFT, 1.0);
+        let label = |c: &mut Canvas, y: f32, t: &str| c.text(Face::Bold, 14.0, x + 2.0, y + 13.0, 0.0, t, c.look.soft, 1.0);
 
         label(c, y, self.lang.t("Mood"));
         let mood = self.settings.mood.map_or("Different for every object", |m| THEMES[m].name);
-        c.text(Face::Body, 14.0, x + half - 2.0, y + 13.0, 1.0, self.lang.t(mood), INK, 1.0);
+        c.text(Face::Body, 14.0, x + half - 2.0, y + 13.0, 1.0, self.lang.t(mood), c.look.ink, 1.0);
         y += 24.0;
         let step = half / (THEMES.len() + 1) as f32;
         for i in 0..=THEMES.len() {
@@ -1155,14 +1234,14 @@ impl App {
             let on = choice == self.settings.mood;
             if on {
                 c.circle(p, 21.0, self.accent(), 1.0);
-                c.circle(p, 18.5, PAPER, 1.0);
+                c.circle(p, 18.5, c.look.paper, 1.0);
             }
             let size = if held { 14.0 } else { 16.0 };
             match choice {
                 Some(t) => THEMES[t].swatch(c, p, size),
                 None => {
                     // A little of everything.
-                    c.circle(p, size, LINE, 1.0);
+                    c.circle(p, size, c.look.line, 1.0);
                     for (k, t) in [0, 2, 4].into_iter().enumerate() {
                         let d = Vec2::from_angle(k as f32 * 2.094 - 1.57) * size * 0.46;
                         c.circle(p + d, size * 0.4, THEMES[t].table_color(), 1.0);
@@ -1182,10 +1261,10 @@ impl App {
             let b = rect(x + step * i as f32 + 3.0, y, step - 6.0, 34.0);
             let (tap, _) = c.press(80 + i as u32, b.grow(3.0));
             let on = i == self.settings.track;
-            c.rrect(b, 17.0, if on { self.accent() } else { LINE }, 1.0);
+            c.rrect(b, 17.0, if on { self.accent() } else { c.look.line }, 1.0);
             let name = self.lang.t(t.name);
             let size = c.fit(Face::Bold, 13.5, b.w - 12.0, name);
-            c.text(Face::Bold, size, b.center().x, b.center().y + size * 0.35, 0.5, name, if on { 0xFFFFFF } else { INK }, 1.0);
+            c.text(Face::Bold, size, b.center().x, b.center().y + size * 0.35, 0.5, name, if on { 0xFFFFFF } else { c.look.ink }, 1.0);
             if tap && !on {
                 self.settings.track = i;
                 self.save = true;
@@ -1217,6 +1296,13 @@ impl App {
             self.save = true;
         }
         y += 46.0;
+        let dark = self.lang.t(if self.settings.dark { "Dark theme: on" } else { "Dark theme: off" }).to_string();
+        if self.chip(c, 96, rect(x, y, half, 38.0), &dark) {
+            self.settings.dark = !self.settings.dark;
+            self.save = true;
+            self.paint();
+        }
+        y += 46.0;
         if let Some(check) = &self.check {
             let text = match check {
                 Check::Idle => self.lang.t("Check for updates").to_string(),
@@ -1236,9 +1322,9 @@ impl App {
 
     fn chip(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str) -> bool {
         let (tap, held) = c.press(id, r);
-        c.rrect(r, r.h * 0.5, if held { 0xDECBAE } else { LINE }, 1.0);
+        c.rrect(r, r.h * 0.5, if held { c.look.held } else { c.look.line }, 1.0);
         let size = c.fit(Face::Bold, 13.5, r.w - 16.0, label);
-        c.text(Face::Bold, size, r.center().x, r.center().y + size * 0.35, 0.5, label, INK, 1.0);
+        c.text(Face::Bold, size, r.center().x, r.center().y + size * 0.35, 0.5, label, c.look.ink, 1.0);
         if tap {
             self.cues.push(Cue::Tap);
         }
@@ -1247,7 +1333,7 @@ impl App {
 
     fn slide(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str, value: f32) -> f32 {
         let text = self.lang.t(label);
-        c.text(Face::Body, 14.0, r.x + 2.0, r.y + 23.0, 0.0, text, INK, 1.0);
+        c.text(Face::Body, 14.0, r.x + 2.0, r.y + 23.0, 0.0, text, c.look.ink, 1.0);
         let track = rect(r.x + r.w * 0.48, r.y + 15.0, r.w * 0.52 - 10.0, 6.0);
         c.press(id, r);
         if c.pointer.pressed && c.holds(id) {
@@ -1258,11 +1344,11 @@ impl App {
             v = ((c.pointer.pos.x - track.x) / track.w).clamp(0.0, 1.0);
             self.save = true;
         }
-        c.rrect(track, 3.0, LINE, 1.0);
+        c.rrect(track, 3.0, c.look.line, 1.0);
         c.rrect(rect(track.x, track.y, (track.w * v).max(6.0), 6.0), 3.0, self.accent(), 1.0);
         let p = vec2(track.x + track.w * v, track.center().y);
         c.circle(p, 11.0, self.accent(), 1.0);
-        c.circle(p, 6.0, PAPER, 1.0);
+        c.circle(p, 6.0, c.look.paper, 1.0);
         v
     }
 
@@ -1278,7 +1364,7 @@ impl App {
         let w = (s.w - 32.0).min(360.0);
         let r = rect(s.x + (s.w - w) * 0.5, s.y + s.h - 84.0, w, 66.0);
         c.shadow(r, 24.0, 12.0, 0.28);
-        c.rrect(r, 24.0, PAPER, 1.0);
+        c.rrect(r, 24.0, c.look.paper, 1.0);
         let m = vec2(r.x + 36.0, r.y + 33.0);
         c.circle(m, 21.0, 0xA9B8BD, 1.0);
         c.circle(m, 17.0, 0xD5DCDA, 1.0);
@@ -1287,9 +1373,9 @@ impl App {
             c.line(m - d, m + d, 4.5, INK, 1.0);
         }
         let size = c.fit(Face::Bold, 15.0, w - 88.0, &text);
-        c.text(Face::Bold, size, r.x + 68.0, r.y + 29.0, 0.0, &text, INK, 1.0);
+        c.text(Face::Bold, size, r.x + 68.0, r.y + 29.0, 0.0, &text, c.look.ink, 1.0);
         let bar = rect(r.x + 68.0, r.y + 41.0, w - 92.0, 6.0);
-        c.rrect(bar, 3.0, LINE, 1.0);
+        c.rrect(bar, 3.0, c.look.line, 1.0);
         c.rrect(rect(bar.x, bar.y, (bar.w * p).max(6.0), 6.0), 3.0, self.accent(), 1.0);
     }
 
@@ -1402,9 +1488,9 @@ fn bubble(c: &mut Canvas, text: &str, y: f32, a: f32) {
     let old = c.alpha;
     c.alpha *= a;
     c.shadow(r, 18.0, 10.0, 0.25);
-    c.rrect(r, 18.0, PAPER, 1.0);
+    c.rrect(r, 18.0, c.look.paper, 1.0);
     for (i, l) in lines.iter().enumerate() {
-        c.text(Face::Bold, 15.0, r.center().x, r.y + 24.0 + i as f32 * 21.0, 0.5, l, INK, 1.0);
+        c.text(Face::Bold, 15.0, r.center().x, r.y + 24.0 + i as f32 * 21.0, 0.5, l, c.look.ink, 1.0);
     }
     c.alpha = old;
 }
@@ -1453,7 +1539,7 @@ impl Icon {
                 for (y, x) in [(-6.5, 4.0), (0.0, -4.0), (6.5, 2.0)] {
                     c.line(at(-9.0, y), at(9.0, y), 2.8, col, 1.0);
                     c.circle(at(x, y), 4.2, col, 1.0);
-                    c.circle(at(x, y), 1.8, PAPER, 1.0);
+                    c.circle(at(x, y), 1.8, c.look.paper, 1.0);
                 }
             }
             Icon::Back => {
@@ -1490,10 +1576,10 @@ pub const TEXTS: &[&str] = &[
     "Trace the crack to fill it with golden glue", "Wipe the dirt off with the napkin", "Hold your finger on a rusty spot to oil it",
     "Hold your finger on a burnt spot to solder it", "Hold your finger on the tape, the pencil winds it up", "Carry on: {}", "Works like new!",
     "Drag to look around, tap it to hear it again", "Different for every object", "You play as: a woman", "You play as: a man", "Hold your finger on the screw to undo it",
-    "Broken: {}. Pull it out", "Pull this out: {}", "Take a screw from the dish and put it into its hole", "Plug the cable back in", "Drag it into place: {}",
+    "Broken: {}. Pull it out, it goes into the box", "Pull this out: {}", "Take a screw from the dish and put it into its hole", "Plug the cable back in", "Drag it into place: {}",
     "Hold the screw to tighten it", "Everything is in place. Tap it to try it out!", "Mended:", "Surprise me", "The end, for now", "Good as new!",
     TITLE, "Next chapter", "Repair something else", "To the title screen", "Again, with other faults", "Tea break", "Settings", "Carry on", "Done", "Start over",
-    "Mood", "Music", "Music volume", "Sound volume", "Vibration: on", "Vibration: off", "New version", "Installing the new version",
+    "Mood", "Music", "Music volume", "Sound volume", "Vibration: on", "Vibration: off", "Dark theme: on", "Dark theme: off", "New version", "Installing the new version",
     "The update did not work, next time then", "Check for updates", "Looking for a new version", "You have the latest version, {}", "Could not check, try again later",
 ];
 

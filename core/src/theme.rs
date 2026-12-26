@@ -9,9 +9,10 @@ pub enum Surface { Planks, Stones, Tiles, Linen, Parquet, Terrazzo }
 
 pub const SURFACES: [Surface; 6] = [Surface::Planks, Surface::Stones, Surface::Tiles, Surface::Linen, Surface::Parquet, Surface::Terrazzo];
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Glow { Window, Lamp, Trees }
 
+#[derive(Clone, Copy, Debug)]
 pub struct Theme {
     pub name: &'static str,
     /// Middle, light and dark colour of the table.
@@ -58,12 +59,27 @@ pub const THEMES: &[Theme] = &[
 ];
 
 impl Theme {
+    /// The same table late in the evening, under a lamp.
+    pub fn night(&self) -> Theme {
+        Theme {
+            glow: Glow::Lamp, lit: blend(self.lit, 0x9A7256, 0.62), shade: blend(self.shade, 0x1E1C38, 0.76), sun: vec3(0.38, 0.84, 0.04),
+            sun_color: blend(self.sun_color, 0xFFCF94, 0.6), sun_power: 0.6, above: blend(self.above, 0x6A6890, 0.55), below: blend(self.below, 0x2C2A48, 0.6),
+            // Bright enough to be read on dark cards.
+            accent: blend(self.accent, 0xFFFFFF, 0.12 + (0.5 - rgb(self.accent).dot(vec3(0.3, 0.59, 0.11))).max(0.0) * 1.8), dark: true, ..*self
+        }
+    }
     pub fn table_color(&self) -> u32 {
         self.table[0]
     }
     pub fn lit(&self) -> u32 {
         self.lit
     }
+}
+
+/// `k` is the share of the second colour.
+pub fn blend(a: u32, b: u32, k: f32) -> u32 {
+    let c = rgb(a).lerp(rgb(b), k) * 255.0;
+    u32::from_be_bytes([0, c.x as u8, c.y as u8, c.z as u8])
 }
 
 pub fn rgb(c: u32) -> Vec3 {

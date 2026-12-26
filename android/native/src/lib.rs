@@ -73,7 +73,7 @@ export!(Java_io_github_tomiroba_vintik_Native_create(env, locale: JString, save:
     let mut a = APP.lock().unwrap_or_else(|e| e.into_inner());
     // The process may outlive the activity; the running game is worth keeping.
     if a.is_none() {
-        *a = Some(App::new(&locale, &save, seed as u32));
+        a.insert(App::new(&locale, &save, seed as u32)).play_intro();
     }
 });
 

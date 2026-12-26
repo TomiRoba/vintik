@@ -208,7 +208,7 @@ def update(d, new):
     d.tap(d.w - 50 * k, d.h - 56 * k)
     time.sleep(2)
     before = len(asked)
-    d.tap(d.w * .5, d.h * .5 + 216 * k)
+    d.tap(d.w * .5, d.h * .5 + 239 * k)
     time.sleep(3)
     d.shot("11-checked")
     if len(asked) != before + 1:

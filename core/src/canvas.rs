@@ -50,7 +50,24 @@ pub struct Pointer {
     pub released: bool,
 }
 
+/// Colours of cards and text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub paper: u32,
+    pub ink: u32,
+    pub soft: u32,
+    pub line: u32,
+    /// A pressed chip.
+    pub held: u32,
+    /// Behind the shelf.
+    pub wall: u32,
+}
+
+pub const LIGHT: Palette = Palette { paper: 0xFFF8EA, ink: 0x3A2F3C, soft: 0x85747C, line: 0xEBDDC6, held: 0xDECBAE, wall: 0xF7EAD3 };
+pub const DARK: Palette = Palette { paper: 0x352D3E, ink: 0xF6EBDC, soft: 0xB5A6B4, line: 0x51465C, held: 0x65586F, wall: 0x211B28 };
+
 pub struct Canvas {
+    pub look: Palette,
     pub s: f32,
     /// Size in points, and the part of it which is not covered by system bars.
     pub size: Vec2,
@@ -80,7 +97,7 @@ impl Default for Canvas {
     /// Without fonts, only a placeholder. Use `new` for a real one.
     fn default() -> Self {
         Canvas {
-            s: 1.0, size: Vec2::ONE, safe: rect(0.0, 0.0, 1.0, 1.0), pointer: Pointer::default(), alpha: 1.0, zoom: (1.0, Vec2::ZERO), shift: Vec2::ZERO,
+            look: LIGHT, s: 1.0, size: Vec2::ONE, safe: rect(0.0, 0.0, 1.0, 1.0), pointer: Pointer::default(), alpha: 1.0, zoom: (1.0, Vec2::ZERO), shift: Vec2::ZERO,
             hot: None, claimed: false, verts: vec![], runs: vec![], fonts: vec![], glyphs: HashMap::new(), pen: (8, 0, 8), uploads: vec![],
         }
     }
