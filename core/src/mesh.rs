@@ -22,14 +22,19 @@ pub struct Mesh {
 
 impl Mesh {
     pub fn build(shapes: &[Shape]) -> Mesh {
+        Mesh::detailed(shapes, 1.0)
+    }
+
+    /// Round things get fewer corners when `detail` is below one, for objects that are small on the screen.
+    pub fn detailed(shapes: &[Shape], detail: f32) -> Mesh {
         let mut m = Mesh::default();
         for s in shapes {
-            m.add(s);
+            m.add(s, detail);
         }
         m
     }
 
-    fn add(&mut self, s: &Shape) {
+    fn add(&mut self, s: &Shape, k: f32) {
         let (out, alpha) = match s.finish {
             Finish::Solid => (&mut self.solid, 255),
             Finish::Lit => (&mut self.lit, 255),
@@ -68,16 +73,16 @@ impl Mesh {
         };
         match &s.form {
             Form::Slab { w, h, d, round, bevel, holes } => {
-                let mut loops = vec![rounded(*w, *h, *round)];
-                loops.extend(holes.iter().map(hole));
+                let mut loops = vec![rounded(*w, *h, *round, k)];
+                loops.extend(holes.iter().map(|h| hole(h, k)));
                 extrude(&loops, *d, *bevel, &mut emit);
             }
-            Form::Gear { r, teeth, d } => extrude(&[gear(*r, *teeth), circle(*r * 0.12, true)], *d, d * 0.15, &mut emit),
-            Form::Cone { r1, r2, len } => cone(*r1, *r2, *len, &mut emit),
-            Form::Ball { r, squash } => ball(*r, Vec3::from(*squash), &mut emit),
-            Form::Torus { r, t } => torus(*r, *t, &mut emit),
+            Form::Gear { r, teeth, d } => extrude(&[gear(*r, *teeth), circle(*r * 0.12, true, k)], *d, d * 0.15, &mut emit),
+            Form::Cone { r1, r2, len } => cone(*r1, *r2, *len, k, &mut emit),
+            Form::Ball { r, squash } => ball(*r, Vec3::from(*squash), k, &mut emit),
+            Form::Torus { r, t } => torus(*r, *t, k, &mut emit),
             Form::Outline { points, d } => extrude(&[points.iter().map(|p| Vec2::from(*p)).collect()], *d, 0.0, &mut emit),
-            Form::Tube { points, t } => tube(points, *t, 10, &mut emit),
+            Form::Tube { points, t } => tube(points, *t, k, &mut emit),
         }
     }
 
@@ -131,22 +136,27 @@ fn band(p: [Vec3; 4], n: [Vec3; 4], edge: i8, emit: &mut Emit) {
     emit([p[0], p[2], p[3]], [n[0], n[2], n[3]], edge);
 }
 
-fn circle(r: f32, hole: bool) -> Vec<Vec2> {
-    let n = (14.0 + r * 34.0).min(60.0) as usize;
+/// A number of corners with less detail.
+fn fewer(n: usize, k: f32, least: usize) -> usize {
+    ((n as f32 * k) as usize).max(least.min(n))
+}
+
+fn circle(r: f32, hole: bool, k: f32) -> Vec<Vec2> {
+    let n = fewer((14.0 + r * 34.0).min(60.0) as usize, k, 8);
     let s = if hole { -1.0 } else { 1.0 };
     (0..n).map(|i| Vec2::from_angle(s * i as f32 / n as f32 * TAU) * r).collect()
 }
 
 /// Counter clockwise outline of a rounded rectangle.
-fn rounded(w: f32, h: f32, r: f32) -> Vec<Vec2> {
+fn rounded(w: f32, h: f32, r: f32, detail: f32) -> Vec<Vec2> {
     let r = r.min(w * 0.5).min(h * 0.5);
     if r < 0.004 {
         return vec![vec2(w, h) * 0.5, vec2(-w, h) * 0.5, vec2(-w, -h) * 0.5, vec2(w, -h) * 0.5];
     }
     if (w - 2.0 * r).abs() < 1e-3 && (h - 2.0 * r).abs() < 1e-3 {
-        return circle(r, false);
+        return circle(r, false, detail);
     }
-    let steps = (3.0 + r * 12.0).min(9.0) as usize;
+    let steps = fewer((3.0 + r * 12.0).min(9.0) as usize, detail, 1);
     let mut out = Vec::new();
     for (i, (sx, sy)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)].into_iter().enumerate() {
         let c = vec2(sx * (w * 0.5 - r), sy * (h * 0.5 - r));
@@ -161,11 +171,11 @@ fn rounded(w: f32, h: f32, r: f32) -> Vec<Vec2> {
 }
 
 /// Clockwise outline, so that normals point into the hole.
-fn hole(h: &Hole) -> Vec<Vec2> {
+fn hole(h: &Hole, k: f32) -> Vec<Vec2> {
     match *h {
-        Hole::Round { x, y, r } => circle(r, true).into_iter().map(|p| p + vec2(x, y)).collect(),
+        Hole::Round { x, y, r } => circle(r, true, k).into_iter().map(|p| p + vec2(x, y)).collect(),
         Hole::Rect { x, y, w, h, round } => {
-            let mut p = rounded(w, h, round);
+            let mut p = rounded(w, h, round, k);
             p.reverse();
             p.into_iter().map(|p| p + vec2(x, y)).collect()
         }
@@ -228,8 +238,8 @@ fn extrude(loops: &[Vec<Vec2>], d: f32, bevel: f32, emit: &mut Emit) {
     }
 }
 
-fn cone(r1: f32, r2: f32, len: f32, emit: &mut Emit) {
-    let n = 28;
+fn cone(r1: f32, r2: f32, len: f32, k: f32, emit: &mut Emit) {
+    let n = fewer(28, k, 8);
     let slope = (r1 - r2) / len;
     let dir = |i: usize| Vec2::from_angle(i as f32 / n as f32 * TAU);
     for i in 0..n {
@@ -242,8 +252,8 @@ fn cone(r1: f32, r2: f32, len: f32, emit: &mut Emit) {
     }
 }
 
-fn ball(r: f32, squash: Vec3, emit: &mut Emit) {
-    let (n, m) = (22, 12);
+fn ball(r: f32, squash: Vec3, k: f32, emit: &mut Emit) {
+    let (n, m) = (fewer(22, k, 6), fewer(12, k, 4));
     let at = |i: usize, j: usize| {
         let (a, b) = (i as f32 / n as f32 * TAU, j as f32 / m as f32 * PI);
         vec3(a.cos() * b.sin(), a.sin() * b.sin(), -b.cos())
@@ -256,8 +266,8 @@ fn ball(r: f32, squash: Vec3, emit: &mut Emit) {
     }
 }
 
-fn torus(r: f32, t: f32, emit: &mut Emit) {
-    let (n, m) = (36, 10);
+fn torus(r: f32, t: f32, k: f32, emit: &mut Emit) {
+    let (n, m) = (fewer(36, k, 12), fewer(10, k, 5));
     let at = |i: usize, j: usize| {
         let (a, b) = (Vec2::from_angle(i as f32 / n as f32 * TAU), j as f32 / m as f32 * TAU);
         ((a * (r + t * b.cos())).extend(t * b.sin()), (a * b.cos()).extend(b.sin()))
@@ -270,11 +280,11 @@ fn torus(r: f32, t: f32, emit: &mut Emit) {
     }
 }
 
-fn tube(points: &[V3], t: f32, sides: usize, emit: &mut Emit) {
+fn tube(points: &[V3], t: f32, detail: f32, emit: &mut Emit) {
     let p: Vec<Vec3> = points.iter().map(|p| Vec3::from(*p)).collect();
     // Smooth curve through all points (Catmull-Rom).
     let get = |i: isize| p[i.clamp(0, p.len() as isize - 1) as usize];
-    let steps = 6;
+    let steps = fewer(6, detail, 2);
     let mut line = Vec::new();
     for i in 0..p.len() as isize - 1 {
         let (a, b, c, d) = (get(i - 1), get(i), get(i + 1), get(i + 2));
@@ -284,7 +294,7 @@ fn tube(points: &[V3], t: f32, sides: usize, emit: &mut Emit) {
         }
     }
     line.push(p[p.len() - 1]);
-    rope(&line, t, sides, emit);
+    rope(&line, t, fewer(10, detail, 4), emit);
 }
 
 fn rope(line: &[Vec3], t: f32, sides: usize, emit: &mut Emit) {

@@ -11,11 +11,13 @@ Vintik is Russian for a little screw.
 - **Story.** Twelve chapters at the lost property office at the last stop of tram line 9. The first one teaches how to play.
 - **Workshop.** Any object, with different faults every time. Mended things can be taken out again and looked at while they work.
 - About thirty parts in every object, and at least five minutes of work. An unfinished repair waits for you.
+- Mended things stand in a room and work. Coins for repairs buy a lamp, a rug or a new mug, never for real money.
+- Paint and stickers for every mended object, and something hidden inside with a story of its own.
 - A cat sleeps on the table. It can be stroked.
 - Snow, petals, fireflies or falling leaves, depending on the date, and two festive objects.
 - Real tools that go back to their place, and a dish for the screws.
 - Every object has its own table and light. Three quiet tunes, English and Russian.
-- Works offline. No ads, no purchases, no tracking.
+- Works offline. No ads, nothing to pay for, no tracking.
 - Android 5.0 or newer. The package is about 3 MB.
 
 ## How it is made

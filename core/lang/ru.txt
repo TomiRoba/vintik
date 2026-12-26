@@ -342,6 +342,27 @@ Sam pressed it into the case on the first day as a parcel courier. It has been t
 Hold it up to the lamp: two children wave from the platform, and an empty tram waves back with its wipers. The girl has Mrs. Varga's smile. The boy is saluting, just as Otto still does every morning. = Если поднести плёнку к лампе, видно: двое детей машут с платформы, а пустой трамвай машет им в ответ дворниками. У девочки улыбка госпожи Варги. Мальчик отдаёт честь, точь-в-точь как Отто каждое утро.
 
 # room
+My room = Моя комната
+Cosy things = Уютные вещи
+For the room = В комнату
+For the table = На стол
+In use = На месте
+Put away = Убрано
+Coins for the repair: {} = Монеты за ремонт: {}
+Mend something, and it will stand here = Почините что-нибудь, и оно встанет сюда
+Floor lamp = Торшер
+Soft rug = Мягкий ковёр
+Rubber plant = Фикус
+Painting = Картина
+Garland = Гирлянда
+Curtains = Занавески
+Armchair = Кресло
+Teapot = Чайник
+Stool = Табурет
+Dotted mug = Кружка в горошек
+Striped mug = Кружка в полоску
+Sea tools = Морской набор
+Berry tools = Ягодный набор
 
 # cat
 

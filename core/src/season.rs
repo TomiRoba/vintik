@@ -45,7 +45,7 @@ pub fn order(ids: &[&str], season: Option<Season>) -> Vec<usize> {
 }
 
 /// A number from 0 to 1 that belongs to `i` and `k`.
-fn chance(i: usize, k: usize) -> f32 {
+pub(crate) fn chance(i: usize, k: usize) -> f32 {
     let mut h = (i as u32).wrapping_mul(374_761_393) ^ (k as u32 + 7).wrapping_mul(668_265_263);
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
     ((h ^ (h >> 16)) & 0xFFFF) as f32 / 65535.0

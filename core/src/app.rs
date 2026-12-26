@@ -14,9 +14,10 @@ use crate::mesh::Mesh;
 use crate::model::{Fault, Kind, Tool};
 use crate::paint;
 use crate::rack;
-use crate::secrets;
-use crate::repair::{random_faults, Action, Rng};
+use crate::repair::{effort, random_faults, Action, Rng};
+use crate::room::{self, Room};
 use crate::season::{self, Season};
+use crate::secrets;
 use crate::story::{self, Who, CHAPTERS};
 use crate::theme::{self, Surface, THEMES};
 use glam::{vec2, Vec2, Vec3};
@@ -44,6 +45,8 @@ enum Screen {
     Shelf,
     /// Everything that was hidden in the objects.
     Finds,
+    /// The room where the mended things stand.
+    Room,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,6 +105,9 @@ pub struct App {
     /// Pictures of objects that look different now.
     stale: Vec<usize>,
     found: Option<secrets::Card>,
+    room: Room,
+    /// Coins for the last repair, and since when they are shown.
+    wages: (u32, f32),
     size: (i32, i32),
     density: f32,
     insets: [f32; 4],
@@ -165,10 +171,14 @@ impl App {
             dark: num("dark", 0.0) > 0.0,
         };
         let mended: HashSet<String> = kv.get("mended").map(|m| m.split(',').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
-        let keep = Keep::load(|k| kv.get(k).copied());
+        let mut keep = Keep::load(|k| kv.get(k).copied());
+        if !kv.contains_key("coins") {
+            // Saved before there were coins.
+            keep.coins = room::welcome(mended.len());
+        }
         App {
             gfx: None, canvas: Canvas::new(), bench: title_bench(), screen: Screen::Title, mode: Mode::Free(0), sheet: None, sheet_k: 0.0, closing: Sheet::Pause, screen_k: 0.0,
-            curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None,
+            curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None, room: Room::default(), wages: (0, 0.0),
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
             slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, logo: vec![], faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
@@ -196,6 +206,7 @@ impl App {
         let mut gfx = Gfx::new(gl, self.tier)?;
         self.painted = None;
         self.logo.clear();
+        self.room.forget();
         self.bench.attach(&mut gfx);
         self.canvas.forget_glyphs();
         self.gfx = Some(gfx);
@@ -251,6 +262,8 @@ impl App {
             (Screen::Show, None) => self.admired(),
             (Screen::Finds, _) => self.go(Screen::Shelf),
             (Screen::Shelf, _) => self.go(Screen::Title),
+            (Screen::Room, _) if self.room.shop => self.room.shop = false,
+            (Screen::Room, _) => self.go(Screen::Title),
             _ => self.leave(),
         }
         true
@@ -466,6 +479,7 @@ impl App {
                 b
             }
         };
+        bench.style = rack::Style::of(&self.keep);
         if let Some(gfx) = &mut self.gfx {
             self.bench.release(gfx);
             bench.attach(gfx);
@@ -509,6 +523,10 @@ impl App {
         let mut busy = if frozen { false } else { self.bench.update(dt) };
         // The logo takes equally long on slow devices.
         busy |= self.animate(dt) | self.play_logo(real.clamp(0.0, 0.25));
+        if self.screen == Screen::Room {
+            self.room.update(dt, self.keep.coins);
+            busy = true;
+        }
         self.cues.append(&mut self.bench.cues);
         self.look_inside();
         if self.bench.alive.is_some() && self.screen == Screen::Work && self.win_at.is_none() {
@@ -557,6 +575,10 @@ impl App {
         }
         step(&mut self.tool.1, f32::from(tool.is_some()), 6.0);
         let mut busy = step(&mut self.sheet_k, f32::from(self.sheet.is_some()), 5.0);
+        if self.sheet == Some(Sheet::Win) && self.wages.1 < 1.5 {
+            self.wages.1 += dt;
+            busy = true;
+        }
         busy |= step(&mut self.screen_k, 1.0, 3.6);
         busy |= self.palette.update(dt);
         if let Some(f) = &mut self.found {
@@ -605,8 +627,11 @@ impl App {
     }
 
     fn finished(&mut self) {
-        let id = self.bench.repair.level.id;
-        self.mended.insert(id.to_string());
+        let level = &self.bench.repair.level;
+        let faults: Vec<_> = self.faults.iter().map(|f| (f.0.as_str(), f.1)).collect();
+        let coins = room::pay(self.mended.insert(level.id.to_string()), effort(level, &faults));
+        self.keep.coins += coins;
+        self.wages = (coins, 0.0);
         if self.mode == Mode::Story(self.chapter) {
             self.chapter += 1;
         }
@@ -689,7 +714,7 @@ impl App {
                                 *moving = true;
                                 self.scroll.0 -= step.y;
                                 self.scroll.1 = self.scroll.1 * 0.5 - step.y * 60.0 * 0.5;
-                                if matches!(self.screen, Screen::Shelf | Screen::Finds) && self.sheet.is_none() {
+                                if matches!(self.screen, Screen::Shelf | Screen::Finds | Screen::Room) && self.sheet.is_none() {
                                     self.canvas.let_go();
                                 }
                             }
@@ -769,12 +794,20 @@ impl App {
             Bench::logo(&mut gfx, &self.mood(), &self.logo, self.bench.table(), self.size, self.intro);
         } else {
             self.logo.drain(..).for_each(|m| gfx.remove(m.0));
+        }
+        if self.screen == Screen::Room {
+            let max = self.room.reach(self.canvas.size);
+            self.scroll.0 = self.scroll.0.clamp(0.0, max);
+            let view = room::View { lang: &self.lang, mended: &self.mended, accent: 0, dark: self.settings.dark, season: self.season.map(|s| s.time), scroll: self.scroll.0 };
+            self.dirty |= self.room.draw(&mut gfx, self.size, self.canvas.size, &view, &self.keep);
+        } else if self.screen != Screen::Intro {
+            self.room.release(&mut gfx);
             self.bench.draw(&mut gfx, &self.mood());
         }
         let mut c = std::mem::take(&mut self.canvas);
         c.begin();
         c.look = if self.settings.dark { DARK } else { LIGHT };
-        if self.screen != Screen::Intro {
+        if !matches!(self.screen, Screen::Intro | Screen::Room) {
             self.bench.draw_sparks(&mut c);
             if let Some(s) = self.season.filter(|_| self.screen != Screen::Shelf) {
                 season::weather(&mut c, s, self.settings.dark, self.time, self.weather);
@@ -799,6 +832,15 @@ impl App {
             Screen::Show => self.show(&mut c),
             Screen::Shelf => self.shelf(&mut c, &gfx),
             Screen::Finds => self.finds(&mut c),
+            Screen::Room => {
+                c.alpha = ease(self.screen_k);
+                let view = room::View { lang: &self.lang, mended: &self.mended, accent: self.accent(), dark: self.settings.dark, season: self.season.map(|s| s.time), scroll: self.scroll.0 };
+                match self.room.interface(&mut c, &gfx, &view, &mut self.keep, &mut self.cues) {
+                    Some(room::Event::Leave) => self.go(Screen::Title),
+                    Some(room::Event::Changed) => self.save = true,
+                    None => {}
+                }
+            }
         }
         if let (Some(f), None) = (&self.found, self.sheet) {
             f.draw(&mut c, &self.lang, self.mood().accent);
@@ -900,7 +942,7 @@ impl App {
         let kept = self.kept().map(|k| k.0);
         let resume = kept.map(|_| self.lang.with("Carry on: {}", levels::ALL[levels::index(self.work.split('|').nth(2).unwrap_or("")).unwrap_or(0)]().name));
         let own = matches!(kept, Some(Mode::Story(_)));
-        let [story, shop, cog, extra] = title_buttons(c, resume.is_some() && !own);
+        let [story, shop, cog, extra, home] = title_buttons(c, resume.is_some() && !own);
         if let (Some(label), false) = (&resume, own) {
             if self.button_raw(c, 4, extra, label, true) {
                 self.carry_on();
@@ -925,6 +967,11 @@ impl App {
         if self.button(c, 2, shop, "Workshop", false) {
             self.go(Screen::Shelf);
             self.scroll = (0.0, 0.0);
+        }
+        if self.icon(c, 6, home.center(), Icon::Home) {
+            self.go(Screen::Room);
+            self.scroll = (0.0, 0.0);
+            self.room.enter(&self.keep);
         }
         if self.icon(c, 3, cog.center(), Icon::Settings) {
             self.sheet = Some(Sheet::Pause);
@@ -1342,7 +1389,7 @@ impl App {
         let story = matches!(self.mode, Mode::Story(_));
         let beside = s.w > s.h * 1.3 && s.h < 520.0;
         let w = if beside { (s.w * 0.5 - 122.0).clamp(250.0, 420.0) } else { (s.w - 32.0).min(400.0) };
-        let h = 196.0;
+        let h = 230.0;
         let r = rect(if beside { s.x + 14.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - h - 18.0, w, h);
         c.shadow(r, 28.0, 18.0, 0.3);
         c.rrect(r, 28.0, c.look.paper, 1.0);
@@ -1350,8 +1397,9 @@ impl App {
         let title = self.lang.t(if over { "The end, for now" } else { "Good as new!" });
         let size = c.fit(Face::Heading, 28.0, w - 40.0, title);
         c.text(Face::Heading, size, r.center().x, r.y + 44.0, 0.5, title, c.look.ink, 1.0);
-        let main = rect(r.x + 20.0, r.y + 66.0, w - 40.0, 50.0);
-        let second = rect(r.x + 20.0, r.y + 126.0, w - 40.0, 50.0);
+        room::wages(c, &self.lang, rect(r.x, r.y + 60.0, w, 30.0), self.wages.0, self.wages.1);
+        let main = rect(r.x + 20.0, r.y + 100.0, w - 40.0, 50.0);
+        let second = rect(r.x + 20.0, r.y + 160.0, w - 40.0, 50.0);
         let closing = self.sheet.is_none();
         let first = match self.mode {
             Mode::Story(_) if over => "Workshop",
@@ -1628,6 +1676,21 @@ impl App {
         self.found.is_some()
     }
 
+    pub fn open_room(&mut self, shop: bool, table: bool, scroll: f32) {
+        self.go(Screen::Room);
+        self.scroll = (scroll, 0.0);
+        self.room.enter(&self.keep);
+        self.room.shop = shop;
+        self.room.table_page = table;
+    }
+
+    /// Ends a free repair of the object on the bench.
+    pub fn open_win(&mut self) {
+        self.mode = Mode::Free(0);
+        self.finished();
+        self.admired();
+    }
+
     pub fn open_menu(&mut self) {
         self.sheet = Some(Sheet::Pause);
     }
@@ -1649,14 +1712,14 @@ fn title_bench() -> Bench {
     b
 }
 
-/// Story, workshop, settings and the unfinished repair, which moves the others only when it is there.
-fn title_buttons(c: &Canvas, extra: bool) -> [Rect; 4] {
+/// Story, workshop, settings, the unfinished repair, which moves the others only when it is there, and the room.
+fn title_buttons(c: &Canvas, extra: bool) -> [Rect; 5] {
     let s = c.safe;
     let tall = c.size.y > c.size.x;
     let w = if tall { (s.w - 48.0).min(340.0) } else { (s.w * 0.28).min(280.0) };
     let (x, y) = (if tall { s.x + (s.w - w) * 0.5 } else { s.x + 36.0 }, s.y + s.h - 150.0);
     let first = rect(x, y - 66.0, w, if extra { 56.0 } else { 0.0 });
-    [rect(x, y, w, 56.0), rect(x, y + 68.0, w - 60.0, 52.0), rect(x + w - 50.0, y + 70.0, 48.0, 48.0), first]
+    [rect(x, y, w, 56.0), rect(x, y + 68.0, w - 116.0, 52.0), rect(x + w - 50.0, y + 70.0, 48.0, 48.0), first, rect(x + w - 106.0, y + 70.0, 48.0, 48.0)]
 }
 
 fn done_button(c: &Canvas) -> Rect {
@@ -1668,7 +1731,7 @@ fn done_button(c: &Canvas) -> Rect {
     rect(if beside { s.x + s.w - w - 24.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - 74.0, w - 58.0, 54.0)
 }
 
-fn ease(k: f32) -> f32 {
+pub(crate) fn ease(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
 
@@ -1720,10 +1783,10 @@ fn hand(c: &mut Canvas, p: Vec2, k: f32, a: f32) {
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Pause, Hint, Flip, Settings, Back, Skip, Eye, Brush }
+pub(crate) enum Icon { Pause, Hint, Flip, Settings, Back, Skip, Eye, Brush, Home, Basket }
 
 impl Icon {
-    fn draw(self, c: &mut Canvas, p: Vec2, col: u32) {
+    pub(crate) fn draw(self, c: &mut Canvas, p: Vec2, col: u32) {
         let at = |x: f32, y: f32| p + vec2(x, y);
         let w = 3.2;
         match self {
@@ -1752,6 +1815,22 @@ impl Icon {
                 }
             }
             Icon::Brush => paint::brush(c, p, col, 0xE2725B),
+            Icon::Home => {
+                c.line(at(-9.5, -0.5), at(0.0, -9.0), w, col, 1.0);
+                c.line(at(0.0, -9.0), at(9.5, -0.5), w, col, 1.0);
+                c.line(at(-6.5, 0.0), at(-6.5, 8.0), w, col, 1.0);
+                c.line(at(6.5, 0.0), at(6.5, 8.0), w, col, 1.0);
+                c.line(at(-6.5, 8.0), at(6.5, 8.0), w, col, 1.0);
+                c.line(at(0.0, 7.0), at(0.0, 3.0), 3.6, col, 1.0);
+            }
+            Icon::Basket => {
+                c.line(at(-9.5, -2.0), at(9.5, -2.0), w, col, 1.0);
+                c.line(at(-7.8, -1.0), at(-5.5, 8.0), w, col, 1.0);
+                c.line(at(7.8, -1.0), at(5.5, 8.0), w, col, 1.0);
+                c.line(at(-5.5, 8.0), at(5.5, 8.0), w, col, 1.0);
+                c.arc(at(0.0, -2.0), 6.2, 3.3, 6.12, w, col, 1.0);
+                c.line(at(0.0, 2.0), at(0.0, 4.2), w, col, 1.0);
+            }
             Icon::Back => {
                 c.line(at(3.5, -8.0), at(-4.5, 0.0), 3.6, col, 1.0);
                 c.line(at(-4.5, 0.0), at(3.5, 8.0), 3.6, col, 1.0);
@@ -1795,3 +1874,42 @@ pub const TEXTS: &[&str] = &[
 
 /// People who have a portrait.
 pub const PEOPLE: &[Who] = &[Who::You, Who::Otto, Who::Varga, Who::Mira, Who::Leon, Who::Sam];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repair_pays_once_and_is_saved() {
+        let mut app = App::new("en", "", 1);
+        assert_eq!(app.keep.coins, 0);
+        app.start_level_with_story_faults(1);
+        app.skip_talk();
+        app.mode = Mode::Free(0);
+        while app.auto_step() {}
+        // The last tap of the player.
+        app.bench.alive = Some(0.0);
+        for _ in 0..200 {
+            app.frame(1.0 / 60.0);
+        }
+        assert!(app.screen == Screen::Show, "the repair is finished");
+        let first = app.keep.coins;
+        assert!((20..=30).contains(&first), "{first}");
+        app.start_level_with_story_faults(1);
+        app.mode = Mode::Free(0);
+        app.finished();
+        let second = app.keep.coins - first;
+        assert!((10..=15).contains(&second), "{second}");
+        let save = app.saved();
+        assert_eq!(App::new("en", &save, 1).keep, app.keep);
+    }
+
+    #[test]
+    fn old_saves_get_coins_for_what_was_mended() {
+        let app = App::new("en", "mended=clock,radio,tram", 1);
+        assert_eq!(app.keep.coins, 60);
+        // Only once: from now on the coins are part of the save.
+        assert_eq!(App::new("en", &app.saved(), 1).keep.coins, 60);
+        assert_eq!(App::new("en", "mended=clock,radio,tram\ncoins=0", 1).keep.coins, 0);
+    }
+}

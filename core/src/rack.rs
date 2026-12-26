@@ -52,6 +52,55 @@ pub fn tool(t: Tool) -> (Vec<Shape>, f32) {
     }
 }
 
+/// Which mug and which colours lie on the workbench. Zero is what everybody starts with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub mug: usize,
+    pub tools: usize,
+}
+
+impl Style {
+    pub fn of(keep: &crate::keep::Keep) -> Style {
+        let used = |ids: [&str; 2]| ids.iter().position(|i| keep.used.contains(*i)).map_or(0, |i| i + 1);
+        Style { mug: used(["mug-dots", "mug-stripes"]), tools: used(["tools-sea", "tools-berry"]) }
+    }
+}
+
+/// Gives the tools and the dish the colours of another set.
+pub fn dress(shapes: &mut [Shape], set: usize) {
+    const FROM: [u32; 6] = [MUSTARD, CORAL, TEAL, CREAM, ROSE, 0xF6C6BC];
+    const SETS: [[u32; 6]; 2] = [[TEAL, NAVY, SKY, WHITE, 0x6FA9BE, 0xA9D2DE], [0xB8456B, PLUM, 0xD9708C, 0xFBE3DF, 0x9A6AA6, 0xC79BCB]];
+    let Some(to) = set.checked_sub(1).and_then(|i| SETS.get(i)) else { return };
+    for s in shapes {
+        if let Some(i) = FROM.iter().position(|c| *c == s.color) {
+            s.color = to[i];
+        }
+    }
+}
+
+/// The mug of a style.
+pub fn mug_of(style: usize) -> Vec<Shape> {
+    let mut s = mug();
+    let recolor = |s: &mut Vec<Shape>, body: u32, rim: u32| s.iter_mut().for_each(|s| s.color = match s.color { CREAM => body, WHITE => rim, c => c });
+    match style {
+        1 => {
+            recolor(&mut s, CORAL, WHITE);
+            for i in 0..16 {
+                let a = i as f32 / 8.0 * std::f32::consts::TAU + if i > 7 { 0.39 } else { 0.0 };
+                s.push(ball(0.065, WHITE, [a.cos() * 0.41, if i > 7 { 0.52 } else { 0.24 }, a.sin() * 0.41]));
+            }
+        }
+        2 => {
+            recolor(&mut s, NAVY, MUSTARD);
+            for y in [0.18, 0.36, 0.54] {
+                s.push(hoop(0.452, 0.4, 0.07, CREAM, [0.0, y, 0.0], Y));
+            }
+        }
+        _ => {}
+    }
+    s
+}
+
 /// Radius of the dish for screws.
 pub const DISH: f32 = 0.56;
 

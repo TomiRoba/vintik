@@ -13,7 +13,7 @@
 //!   --drag .4,.4,.5,.4  leaves a finger on the screen after moving it there
 //!   --card 1            tells which graphics card draws
 //!   --dark              dark theme
-//!   --screen intro|title|talk|work|tool|show|paint|find|shelf|finds|pause|win
+//!   --screen intro|title|talk|work|tool|show|paint|find|shelf|finds|room|shop|goods|pause|win
 //! repair-desktop --shot out.png --size 1024x1024 --icon screw  draws an icon
 //! repair-desktop --lines ru            prints the lines of the story for recording
 //! repair-desktop --wav out.wav        writes a minute of music, --track 0..2
@@ -112,6 +112,8 @@ impl Shell {
             "intro" => self.app.play_intro(),
             "shelf" => self.app.open_shelf(),
             "finds" => self.app.open_finds(),
+            "room" => self.app.open_room(false, false, self.num("--scroll", 0.0)),
+            "shop" | "goods" => self.app.open_room(true, screen == "goods", self.num("--scroll", 0.0)),
             "pause" => {
                 self.app.check = Some(match self.arg("--check") {
                     Some("latest") => Check::Latest("0.2.1".into()),
@@ -185,30 +187,23 @@ impl Shell {
                 }
             }
             "win" => {
-                let size = self.gl.as_ref().unwrap().window.inner_size();
-                let (x, y) = (size.width as f32 * 0.5, size.height as f32 * 0.42);
                 self.run(120);
-                // One tap tries the object out, the others skip the talk.
-                for _ in 0..8 {
-                    self.app.touch(Touch::Down, 0, x, y);
-                    self.run(3);
-                    self.app.touch(Touch::Up, 0, x, y);
-                    self.run(140);
-                }
+                self.app.open_win();
             }
             _ => {}
         }
     }
 
+    /// Taps on places given as parts of the screen, one after another.
     fn tap(&mut self) {
         let Some(v) = self.arg("--tap").map(|v| v.split(',').map(|v| v.parse::<f32>().expect("number")).collect::<Vec<_>>()) else { return };
-        let size = self.gl.as_ref().unwrap().window.inner_size();
+        let s = self.gl.as_ref().unwrap().window.inner_size();
         for p in v.chunks(2) {
-            let (x, y) = (p[0] * size.width as f32, p[1] * size.height as f32);
+            let (x, y) = (p[0] * s.width as f32, p[1] * s.height as f32);
             self.app.touch(Touch::Down, 0, x, y);
             self.run(4);
             self.app.touch(Touch::Up, 0, x, y);
-            self.run(40);
+            self.run(50);
         }
     }
 
@@ -273,10 +268,10 @@ impl ApplicationHandler for Shell {
         self.gl = Some(Gl { window, surface, context });
         if let Some(path) = shot {
             self.prepare();
-            self.tap();
             let start = Instant::now();
             let n = self.num("--frames", 60);
             self.run(n);
+            self.tap();
             self.drag();
             if let Some(act) = self.arg("--cat").map(str::to_owned) {
                 self.app.bench().wake_cat(&act);
