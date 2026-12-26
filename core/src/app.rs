@@ -110,6 +110,9 @@ pub struct App {
     pub speaking: bool,
 }
 
+/// Where the object belongs, its faults and the state of its parts.
+type Kept<'a> = (Mode, Vec<(String, Fault)>, &'a str);
+
 impl App {
     /// `locale` is a language code such as "ru", `save` what `take_save` returned earlier.
     pub fn new(locale: &str, save: &str, seed: u32) -> App {
@@ -278,7 +281,7 @@ impl App {
     }
 
     /// The repair that was put aside.
-    fn kept(&self) -> Option<(Mode, Vec<(String, Fault)>, &str)> {
+    fn kept(&self) -> Option<Kept<'_>> {
         const ALL: [Fault; 7] = [Fault::Worn, Fault::Dirty, Fault::Cracked, Fault::Loose, Fault::Dry, Fault::Joint, Fault::Slack];
         let f: Vec<&str> = self.work.split('|').collect();
         let [kind, chapter, id, faults, state] = f[..] else { return None };

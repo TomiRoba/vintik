@@ -593,7 +593,7 @@ impl Bench {
     }
 
     /// The most useful screw in the dish, if the finger is there.
-    fn from_dish(&self, px: Vec2) -> Option<ItemId> {
+    fn screw_in_dish(&self, px: Vec2) -> Option<ItemId> {
         let at = self.cam.on_plane(px, self.dish.pos + Vec3::Y * 0.12, Vec3::Y);
         if at.distance(self.dish.pos) > rack::DISH * self.dish.scale * 1.12 {
             return None;
@@ -606,7 +606,7 @@ impl Bench {
     }
 
     fn pick(&self, px: Vec2) -> Option<ItemId> {
-        if let Some(i) = self.from_dish(px) {
+        if let Some(i) = self.screw_in_dish(px) {
             return Some(i);
         }
         let hits: Vec<(f32, ItemId)> = (0..self.views.len()).filter(|&i| self.visible(i) && !self.loose_screw(i)).filter_map(|i| Some((self.hit(i, px)?.0, i))).collect();

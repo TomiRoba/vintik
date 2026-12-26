@@ -32,7 +32,7 @@ pub fn level() -> Level {
             .by(&["screen", "port1"]).can(&[Joint, Worn]),
         part("screen", "Screen", [0.0, 0.0, 0.16], F, screen).by(&["glass"]).can(&[Worn]),
         part("glass", "Touch screen", [0.0, 0.0, 0.22], F, vec![
-            plate(1.62, 3.12, 0.05, 0.2, SKY, O).glass(0.25), frame(1.64, 3.14, 0.06, 0.22, 0.09, INK, O),
+            plate(1.62, 3.12, 0.05, 0.2, SKY, O).glass(0.25), frame(1.64, 3.15, 0.06, 0.22, 0.09, INK, O),
         ]).by(&["foot1", "foot2", "head1", "head2"]).can(&[Cracked]),
         part("back", "Back cover", [0.0, 0.0, -0.17], BK, vec![
             plate(1.66, 3.16, 0.07, 0.25, MINT, O).cut(-0.4, 1.1, 0.7, 0.7), rod(0.2, 0.03, CORAL, [0.0, 0.0, -0.04], Z),
