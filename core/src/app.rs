@@ -48,6 +48,10 @@ enum Sheet { Pause, Win }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Update { None, Loading(String, f32), Installing, Failed }
 
+/// The button that looks for a new version, and the answer it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Check { Idle, Looking, Latest(String), Failed }
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub music: f32,
@@ -94,6 +98,9 @@ pub struct App {
     save: bool,
     win_at: Option<f32>,
     pub update: Update,
+    /// None where the platform cannot update the game itself.
+    pub check: Option<Check>,
+    ask: bool,
     pub tier: u8,
     slow: (f32, u32),
     awake: f32,
@@ -132,7 +139,7 @@ impl App {
             gfx: None, canvas: Canvas::new(), bench: title_bench(), screen: Screen::Title, mode: Mode::Free(0), sheet: None, sheet_k: 0.0, closing: Sheet::Pause, screen_k: 0.0,
             curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended,
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
-            rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
+            rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
             slow: (0.0, 0), awake: 1.0, slider: None, painted: None, faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
         }
     }
@@ -322,6 +329,18 @@ impl App {
     /// A recording to play now, or an empty text to be silent. See docs/VOICES.md.
     pub fn take_say(&mut self) -> Option<String> {
         self.say.take()
+    }
+
+    /// Whether the player asked to look for a new version.
+    pub fn take_check(&mut self) -> bool {
+        std::mem::take(&mut self.ask)
+    }
+
+    /// The answer of the platform. It matters only to a player who asked.
+    pub fn checked(&mut self, answer: Check) {
+        if self.check == Some(Check::Looking) {
+            self.check = Some(answer);
+        }
     }
 
     fn hush(&mut self) {
@@ -610,6 +629,8 @@ impl App {
         }
         if self.sheet_k > 0.0 {
             self.sheets(&mut c);
+        } else if self.check.as_ref().is_some_and(|k| *k != Check::Looking) {
+            self.check = Some(Check::Idle);
         }
         if self.update != Update::None {
             self.updating(&mut c);
@@ -1088,7 +1109,7 @@ impl App {
         let w = if wide { 680.0 } else { (s.w - 24.0).min(400.0) };
         let half = if wide { (w - 60.0) * 0.5 } else { w - 40.0 };
         let left: f32 = if playing { 262.0 } else { 146.0 };
-        let right = 324.0;
+        let right = if self.check.is_some() { 370.0 } else { 324.0 };
         let h = if wide { left.max(right) + 44.0 } else { left + right };
         // Small screens get a smaller sheet instead of a scrolling one.
         let fit = ((s.h - 12.0) / h).min(1.0);
@@ -1195,6 +1216,20 @@ impl App {
             self.settings.woman = !self.settings.woman;
             self.save = true;
         }
+        y += 46.0;
+        if let Some(check) = &self.check {
+            let text = match check {
+                Check::Idle => self.lang.t("Check for updates").to_string(),
+                Check::Looking => self.lang.t("Looking for a new version").to_string(),
+                Check::Latest(v) => self.lang.t("You have the latest version, {}").replace("{}", v),
+                Check::Failed => self.lang.t("Could not check, try again later").to_string(),
+            };
+            let looking = *check == Check::Looking;
+            if self.chip(c, 95, rect(x, y, half, 38.0), &text) && !looking {
+                self.check = Some(Check::Looking);
+                self.ask = true;
+            }
+        }
         c.zoom = old;
         c.pointer.pos = pointer;
     }
@@ -1261,11 +1296,11 @@ impl App {
     // --- for tests and screenshots ----------------------------------------
 
     /// Fills the screen with a picture of an object, for the icon of the app.
-    pub fn draw_icon(&mut self, level: crate::model::Level) {
+    pub fn draw_icon(&mut self, still: crate::bench::Still) {
         let Some(mut gfx) = self.gfx.take() else { return };
-        let theme = &THEMES[level.place.1];
-        gfx.paint_table(&theme::table(theme, level.place.0));
-        self.bench.scene(&level, &mut gfx, theme, self.size);
+        let theme = &THEMES[still.place.1];
+        gfx.paint_table(&theme::table(theme, still.place.0));
+        self.bench.scene(&still, &mut gfx, theme, self.size);
         self.gfx = Some(gfx);
     }
 
@@ -1459,7 +1494,7 @@ pub const TEXTS: &[&str] = &[
     "Hold the screw to tighten it", "Everything is in place. Tap it to try it out!", "Mended:", "Surprise me", "The end, for now", "Good as new!",
     TITLE, "Next chapter", "Repair something else", "To the title screen", "Again, with other faults", "Tea break", "Settings", "Carry on", "Done", "Start over",
     "Mood", "Music", "Music volume", "Sound volume", "Vibration: on", "Vibration: off", "New version", "Installing the new version",
-    "The update did not work, next time then",
+    "The update did not work, next time then", "Check for updates", "Looking for a new version", "You have the latest version, {}", "Could not check, try again later",
 ];
 
 /// People who have a portrait.

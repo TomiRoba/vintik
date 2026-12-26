@@ -17,7 +17,7 @@ use glutin::context::{ContextApi, ContextAttributesBuilder, NotCurrentGlContext,
 use glutin::display::{GetGlDisplay, GlDisplay};
 use glutin::surface::{GlSurface, Surface, SwapInterval, WindowSurface};
 use glutin_winit::{DisplayBuilder, GlWindow};
-use repair_core::app::{App, Touch};
+use repair_core::app::{App, Check, Touch};
 use repair_core::lang::Lang;
 use repair_core::{audio, levels, story};
 use std::num::NonZeroU32;
@@ -86,7 +86,14 @@ impl Shell {
         }
         match screen.as_str() {
             "shelf" => self.app.open_shelf(),
-            "pause" => self.app.open_menu(),
+            "pause" => {
+                self.app.check = Some(match self.arg("--check") {
+                    Some("latest") => Check::Latest("0.2.1".into()),
+                    Some("failed") => Check::Failed,
+                    _ => Check::Idle,
+                });
+                self.app.open_menu();
+            }
             "tool" => {
                 // Does what the hint says and stops in the middle.
                 self.run(60);
@@ -128,8 +135,7 @@ impl Shell {
         self.app.dirty();
         self.app.frame(0.0);
         if let Some(name) = self.arg("--icon") {
-            let level = icons::icon(name);
-            self.app.draw_icon(level);
+            self.app.draw_icon(icons::icon(name));
         }
         let s = self.gl.as_ref().unwrap().window.inner_size();
         let px = self.app.pixels().expect("picture");

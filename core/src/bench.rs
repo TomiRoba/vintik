@@ -144,6 +144,14 @@ struct Tools {
     cable: Vec<MeshId>,
 }
 
+/// Things on a table for a picture: `look` is the height and depth of the middle.
+pub struct Still {
+    pub place: (crate::theme::Surface, usize),
+    pub look: (f32, f32),
+    pub size: f32,
+    pub things: Vec<(Vec<crate::model::Part>, Mat4)>,
+}
+
 pub struct Bench {
     pub repair: Repair,
     looks: Vec<Looks>,
@@ -1484,21 +1492,25 @@ impl Bench {
     }
 
     /// Draws of the finished object alone, for its picture on the shelf.
-    /// Draws something standing on the table, for the icon. `view` is the point to look at: its height and depth.
-    pub fn scene(&self, level: &Level, gfx: &mut Gfx, theme: &Theme, size: (i32, i32)) {
+    /// Draws things standing on the table, for the icon.
+    pub fn scene(&self, still: &Still, gfx: &mut Gfx, theme: &Theme, size: (i32, i32)) {
         let Some(t) = &self.tools else { return };
-        let look = vec3(0.0, level.view.0, level.view.1);
-        let dist = level.size / (FOV.to_radians() * 0.5).tan();
+        let look = vec3(0.0, still.look.0, still.look.1);
+        let dist = still.size / (FOV.to_radians() * 0.5).tan();
         let eye = look + TO_EYE * dist;
         let vp = Mat4::perspective_rh_gl(FOV.to_radians(), size.0 as f32 / size.1 as f32, 1.0, 60.0) * Mat4::look_at_rh(eye, look, UP);
-        let table = Some(t.table);
         let mut draws = vec![];
-        for p in &level.parts {
-            for (mesh, pass) in upload(gfx, &Mesh::build(&p.shape)) {
-                draws.push(Draw::new(mesh, Mat4::from_translation(p.at.into()), pass));
+        for (parts, at) in &still.things {
+            let meshes: Vec<_> = parts.iter().map(|p| (Mesh::build(&p.shape), *at * Mat4::from_translation(p.at.into()))).collect();
+            // Whatever the turn, the lowest point touches the table.
+            let low = meshes.iter().flat_map(|(m, at)| m.solid.iter().chain(&m.glass).map(|v| at.transform_point3(v.pos.into()).y)).fold(f32::MAX, f32::min);
+            for (mesh, at) in &meshes {
+                for (id, pass) in upload(gfx, mesh) {
+                    draws.push(Draw::new(id, Mat4::from_translation(Vec3::Y * -low) * *at, pass));
+                }
             }
         }
-        gfx.scene(size, vp, eye, &Self::light(theme), table, &draws, look, level.size * 1.6);
+        gfx.scene(size, vp, eye, &Self::light(theme), Some(t.table), &draws, look, still.size * 1.6);
         draws.iter().for_each(|d| gfx.remove(d.mesh));
     }
 

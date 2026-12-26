@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
         Native.create(Locale.getDefault().getLanguage(), prefs.getString("save", ""), (int) System.nanoTime());
         view = new GameView(this, new GameView.Listener() {
             @Override public void onSave(String text) { prefs.edit().putString("save", text).apply(); }
+            @Override public void onCheck() { runOnUiThread(() -> updater.start()); }
             @Override public void onSay(String file, float volume) { runOnUiThread(() -> voice.say(file, volume)); }
         });
         voice = new Voice(getAssets(), on -> view.run(() -> Native.speaking(on)));
@@ -38,6 +39,7 @@ public final class MainActivity extends Activity {
         }
         // Empty until the repository is public.
         if (!getString(R.string.update_url).isEmpty()) {
+            view.run(Native::updatable);
             updater = new Updater(this, new Updater.Listener() {
                 private String version = "";
 
@@ -49,13 +51,17 @@ public final class MainActivity extends Activity {
                 @Override public void onFound(String v) { version = v; tell(1, 0); }
                 @Override public void onProgress(float p) { tell(1, p); }
                 @Override public void onInstalling() { tell(2, 1); }
-                @Override public void onUpToDate() { tell(0, 0); }
+                @Override public void onUpToDate() { version = Updater.version(MainActivity.this); tell(4, 0); version = ""; }
 
                 @Override
                 public void onFailed() {
-                    // Without a connection there is nothing to tell.
-                    if (version.isEmpty()) return;
+                    // Without a connection only a player who asked is told.
+                    if (version.isEmpty()) {
+                        tell(5, 0);
+                        return;
+                    }
                     tell(3, 1);
+                    version = "";
                     view.postDelayed(() -> tell(0, 0), 3500);
                 }
             });

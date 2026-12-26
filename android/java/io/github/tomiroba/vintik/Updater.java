@@ -70,7 +70,7 @@ final class Updater {
         this.listener = listener;
     }
 
-    /** Looks for a new version and installs it. Without connection nothing happens. */
+    /** Looks for a new version and installs it. Does nothing while it is already looking. */
     void start() {
         if (busy) return;
         busy = true;

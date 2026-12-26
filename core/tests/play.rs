@@ -1,7 +1,7 @@
 //! Repairs every object with simulated fingers, only by touching the places the
 //! hints point at. Finds parts that can not be reached on a real screen.
 
-use repair_core::app::{App, Touch};
+use repair_core::app::{App, Check, Touch};
 use repair_core::levels;
 use repair_core::model::Kind;
 use repair_core::repair::Action;
@@ -175,4 +175,17 @@ fn a_repair_goes_on_after_a_restart() {
         q.app.skip_talk();
         q.repair().unwrap_or_else(|e| panic!("{e}"));
     }
+}
+
+#[test]
+fn only_a_player_who_asked_hears_about_updates() {
+    let mut app = App::new("ru", "", 1);
+    app.checked(Check::Failed);
+    assert_eq!(app.check, None);
+    app.check = Some(Check::Idle);
+    app.checked(Check::Failed);
+    assert_eq!(app.check, Some(Check::Idle));
+    app.check = Some(Check::Looking);
+    app.checked(Check::Latest("0.2.1".into()));
+    assert_eq!(app.check, Some(Check::Latest("0.2.1".into())));
 }

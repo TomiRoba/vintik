@@ -22,6 +22,7 @@ from pathlib import Path
 
 APP = "io.github.tomiroba.vintik"
 PORT = 8123
+asked = []
 
 
 def adb(*args, binary=False, check=True):
@@ -105,6 +106,8 @@ def serve(apk, version):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.endswith(".json"):
+                asked.append(time.time())
             body = json.dumps(info).encode() if self.path.endswith(".json") else data
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -200,6 +203,16 @@ def update(d, new):
     d.start()
     time.sleep(6)
     d.shot("10-updated")
+    # The settings have a button that looks for updates.
+    k = d.density
+    d.tap(d.w - 50 * k, d.h - 56 * k)
+    time.sleep(2)
+    before = len(asked)
+    d.tap(d.w * .5, d.h * .5 + 216 * k)
+    time.sleep(3)
+    d.shot("11-checked")
+    if len(asked) != before + 1:
+        sys.exit("The button did not look for updates")
 
 
 if __name__ == "__main__":

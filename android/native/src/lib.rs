@@ -7,7 +7,7 @@
 use jni::objects::{JClass, JShortArray, JString};
 use jni::sys::{jboolean, jfloat, jint, jstring};
 use jni::JNIEnv;
-use repair_core::app::{App, Touch, Update};
+use repair_core::app::{App, Check, Touch, Update};
 use repair_core::audio::Audio;
 use repair_core::bench::Cue;
 use repair_core::glow;
@@ -137,10 +137,18 @@ export!(Java_io_github_tomiroba_vintik_Native_say(env) -> jstring {
 export!(Java_io_github_tomiroba_vintik_Native_volume(env) -> jfloat { with(|a| a.settings.sound) });
 export!(Java_io_github_tomiroba_vintik_Native_speaking(env, on: jboolean) { with(|a| a.speaking = on != 0) });
 
-// 0: nothing, 1: loading, 2: installing, 3: failed.
+export!(Java_io_github_tomiroba_vintik_Native_updatable(env) { with(|a| a.check = Some(Check::Idle)) });
+export!(Java_io_github_tomiroba_vintik_Native_check(env) -> jboolean { with(|a| jboolean::from(a.take_check())) });
+
+// 0: nothing, 1: loading, 2: installing, 3: failed, 4: this is the latest version, 5: could not look.
 export!(Java_io_github_tomiroba_vintik_Native_update(env, state: jint, version: JString, progress: jfloat) {
     let v = string(&mut env, &version);
     with(|a| {
+        a.checked(match state {
+            4 => Check::Latest(v.clone()),
+            5 => Check::Failed,
+            _ => Check::Idle,
+        });
         a.update = match state {
             1 => Update::Loading(v, progress),
             2 => Update::Installing,

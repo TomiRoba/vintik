@@ -22,6 +22,10 @@ final class Native {
     static native String say();
     static native float volume();
     static native void speaking(boolean on);
+    /** Shows the button that looks for updates. */
+    static native void updatable();
+    /** Whether that button was pressed. */
+    static native boolean check();
     static native void update(int state, String version, float progress);
     /** Fills interleaved stereo samples; called on the sound thread. */
     static native void sound(int rate, short[] out);

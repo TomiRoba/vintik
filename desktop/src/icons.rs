@@ -1,21 +1,64 @@
 //! The icon of the app, built from the same shapes as the objects of the game.
 
+use repair_core::bench::Still;
+use repair_core::glam::{vec3, Mat4, Vec3};
 use repair_core::kit::*;
+use repair_core::levels;
+use repair_core::model::Tool;
+use repair_core::rack;
 
-/// Things on a table; `view` is the height and depth of the point to look at.
-fn scene(place: (Surface, usize), shape: Vec<Shape>, view: (f32, f32), size: f32) -> Level {
-    Level { place, id: "icon", name: "", view, size, parts: vec![Part { at: [0.2, 0.0, 0.0], ..body(shape) }], faults: vec![], alive: vec![], voice: Voice::Click }
+/// Moves, turns (degrees, Y first) and scales a thing.
+fn put(x: f32, z: f32, scale: f32, pitch: f32, yaw: f32, roll: f32) -> Mat4 {
+    Mat4::from_translation(vec3(x, 0.0, z)) * Mat4::from_scale(Vec3::splat(scale)) * Mat4::from_rotation_y(yaw.to_radians())
+        * Mat4::from_rotation_x(pitch.to_radians()) * Mat4::from_rotation_z(roll.to_radians())
 }
 
-pub fn icon(name: &str) -> Level {
-    // Launchers cut the outer third off, so the screw keeps to the middle.
-    let of = |place, metal, edge, slot| scene(place, screw_in_table(metal, edge, slot), (1.32, 0.0), 2.85);
+fn object(id: &str) -> Vec<Part> {
+    levels::ALL[levels::index(id).expect("level")]().parts.into_iter().filter(|p| p.id != "beam").collect()
+}
+
+/// Launchers cut the outer third off, so everything keeps to the middle.
+pub fn icon(name: &str) -> Still {
+    let still = |place, look, size, things| Still { place, look, size, things };
+    let one = |id, place, scale, pitch, yaw, look| still(place, look, 2.85, vec![(object(id), put(0.0, 0.0, scale, pitch, yaw, 0.0))]);
     match name {
-        "teal" => of((Surface::Tiles, 3), CREAM, WHITE, CORAL),
-        "gold" => of((Surface::Tiles, 1), MUSTARD, 0xF2C46A, INK),
-        "wood" => of((Surface::Planks, 1), TEAL, 0x5DB0A6, CREAM),
-        _ => of((Surface::Tiles, 1), CREAM, WHITE, NAVY),
+        "lantern" => one("lantern", (Surface::Planks, 0), 0.98, -24.0, -22.0, (1.25, 0.0)),
+        "telephone" => one("telephone", (Surface::Tiles, 3), 0.92, -26.0, 20.0, (1.0, 0.0)),
+        "clock" => one("clock", (Surface::Stones, 4), 0.86, -24.0, -18.0, (1.3, 0.0)),
+        "radio" => one("radio", (Surface::Planks, 2), 0.92, -24.0, -20.0, (1.15, 0.0)),
+        "camera" => one("camera", (Surface::Parquet, 1), 0.9, -26.0, -22.0, (0.95, 0.0)),
+        "cassette" => still((Surface::Stones, 1), (0.1, 0.0), 2.85, vec![
+            (vec![body(cassette())], put(-0.1, -0.35, 1.0, -90.0, 12.0, 0.0)),
+            (vec![body(rack::tool(Tool::Pencil).0)], put(-1.15, 0.75, 1.75, 0.0, 68.0, 0.0)),
+        ]),
+        "driver" => still((Surface::Tiles, 3), (0.35, 0.0), 2.85, vec![
+            (vec![body(rack::tool(Tool::Driver).0)], put(-1.0, 1.25, 1.9, 0.0, 135.0, 0.0)),
+            (vec![body(screw_in_table(CREAM, WHITE, NAVY))], put(-0.5, -0.3, 0.62, 0.0, 0.0, 0.0)),
+        ]),
+        _ => still((Surface::Tiles, 1), (1.32, 0.0), 2.85, vec![(vec![body(screw_in_table(CREAM, WHITE, NAVY))], put(0.2, 0.0, 1.0, 0.0, 0.0, 0.0))]),
     }
+}
+
+/// A cassette facing +Z.
+fn cassette() -> Vec<Shape> {
+    let mut v = vec![
+        plate(2.9, 1.86, 0.34, 0.14, CREAM, O), plate(2.5, 1.2, 0.06, 0.1, CORAL, [0.0, 0.16, 0.18]), plate(2.5, 0.42, 0.07, 0.08, WHITE, [0.0, 0.54, 0.19]),
+        plate(1.7, 0.56, 0.07, 0.26, NAVY, [0.0, 0.0, 0.2]), plate(1.9, 0.3, 0.1, 0.06, SAND, [0.0, -0.76, 0.17]),
+        block(1.7, 0.05, 0.02, INK, [0.0, 0.54, 0.235]),
+    ];
+    for x in [-0.52, 0.52] {
+        v.push(rod(0.21, 0.08, WHITE, [x, 0.0, 0.22], Z));
+        v.push(rod(0.13, 0.09, INK, [x, 0.0, 0.225], Z));
+        for a in 0..3 {
+            v.push(block(0.05, 0.3, 0.05, WHITE, [x, 0.0, 0.26]).turned(0.0, 0.0, a as f32 * 60.0));
+        }
+    }
+    for x in [-1.3, 1.3] {
+        for y in [-0.78, 0.78] {
+            v.push(rod(0.07, 0.04, SILVER, [x, y, 0.18], Z));
+        }
+    }
+    v
 }
 
 /// A big screw, almost driven in, that throws a long shadow.
