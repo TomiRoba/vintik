@@ -699,7 +699,7 @@ impl App {
         let show = (cycle * 9.0).min((1.0 - cycle) * 9.0).min(1.0);
         let p = a.lerp(b, k);
         if hold {
-            c.arc(p, 25.0, -1.57, -1.57 + 6.28 * ((cycle - 0.15) / 0.7).clamp(0.02, 1.0), 4.0, self.accent(), show);
+            c.arc(p, 25.0, -1.57, -1.57 + std::f32::consts::TAU * ((cycle - 0.15) / 0.7).clamp(0.02, 1.0), 4.0, self.accent(), show);
         } else {
             c.line(a, p, 4.0, PAPER, show * 0.6);
         }

@@ -149,7 +149,7 @@ final class Updater {
         c.setConnectTimeout(8000);
         c.setReadTimeout(15000);
         c.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
-        c.setRequestProperty("User-Agent", "repair-updater");
+        c.setRequestProperty("User-Agent", "vintik-updater");
         return c;
     }
 

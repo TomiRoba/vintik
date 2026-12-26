@@ -349,10 +349,10 @@ impl Audio {
             let w = self.white();
             self.noise += (w - self.noise) * 0.12;
             let mut air = self.noise * 0.03 * t.rain + self.noise * 0.004 * t.crackle;
-            if t.crackle > 0.0 && self.rng.next() % 9000 == 0 {
+            if t.crackle > 0.0 && self.rng.roll().is_multiple_of(9000) {
                 air += self.rng.range(-0.09, 0.09) * t.crackle;
             }
-            if t.rain > 0.0 && self.rng.next() % 1600 == 0 {
+            if t.rain > 0.0 && self.rng.roll().is_multiple_of(1600) {
                 air += self.rng.range(-0.05, 0.05);
             }
             air *= self.music;

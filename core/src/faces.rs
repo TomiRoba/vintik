@@ -75,7 +75,7 @@ pub fn draw(c: &mut Canvas, who: Who, m: Vec2, r: f32, _accent: u32, time: f32) 
             oval(c, -0.18, -0.36, 0.22, 0.13, l.hair);
             oval(c, 0.18, -0.36, 0.22, 0.13, l.hair);
             for x in [-0.15, 0.15] {
-                c.arc(at(x, -0.03), 0.115 * r, 0.0, 6.28, 0.026 * r, 0x9A5470, 1.0);
+                c.arc(at(x, -0.03), 0.115 * r, 0.0, std::f32::consts::TAU, 0.026 * r, 0x9A5470, 1.0);
             }
             line(c, (-0.04, -0.04), (0.04, -0.04), 0.026, 0x9A5470);
             for i in -3..=3 {

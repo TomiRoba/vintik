@@ -206,7 +206,7 @@ impl Repair {
 pub struct Rng(pub u32);
 
 impl Rng {
-    pub fn next(&mut self) -> u32 {
+    pub fn roll(&mut self) -> u32 {
         let mut x = self.0.max(1);
         x ^= x << 13;
         x ^= x >> 17;
@@ -215,10 +215,10 @@ impl Rng {
         x
     }
     pub fn below(&mut self, n: usize) -> usize {
-        (self.next() >> 8) as usize % n.max(1)
+        (self.roll() >> 8) as usize % n.max(1)
     }
     pub fn unit(&mut self) -> f32 {
-        (self.next() >> 8) as f32 / 16_777_216.0
+        (self.roll() >> 8) as f32 / 16_777_216.0
     }
     pub fn range(&mut self, a: f32, b: f32) -> f32 {
         a + (b - a) * self.unit()
