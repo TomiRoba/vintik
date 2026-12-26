@@ -32,6 +32,7 @@ final class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private volatile float[] insets = new float[4];
     private int viewWidth, viewHeight, width, height;
     private float scale;
+    private final Runnable wake = this::requestRender;
     private long last;
 
     GameView(Context context, Listener listener) {
@@ -121,7 +122,11 @@ final class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
             last = now;
             requestRender();
         } else {
-            last = 0;
+            // Only the cat and the weather move: a few pictures per second are enough for them.
+            float nap = Native.nap();
+            last = nap < 0 ? 0 : now;
+            removeCallbacks(wake);
+            if (nap >= 0) postDelayed(wake, (long) (nap * 1000));
         }
     }
 

@@ -346,6 +346,35 @@ Hold it up to the lamp: two children wave from the platform, and an empty tram w
 # cat
 
 # season
+Snow globe = Снежный шар
+Snowy ground = Заснеженная полянка
+Little house = Домик
+Snowy roof = Крыша со снегом
+Fir tree = Ёлочка
+Star = Звёздочка
+Snowman = Снеговик
+Glass dome = Стеклянный купол
+Brass ring = Латунное кольцо
+Name plate = Табличка
+Motor plug = Штекер мотора
+Bottom cover = Нижняя крышка
+Nutcracker = Щелкунчик
+Cam = Кулачок
+Coat = Мундир
+Belt = Ремень
+Jaw = Челюсть
+Beard = Борода
+Moustache = Усы
+Tall hat = Кивер
+Brass badge = Латунная кокарда
+Feather = Перо
+Arm = Рука
+Epaulette = Эполет
+Lever = Рычаг
+Jaw rod = Тяга челюсти
+Spring = Пружина
+Boot = Сапог
+Wooden base = Деревянная подставка
 
 # new faults and tools
 Patch roller = Валик для заплаток

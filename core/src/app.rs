@@ -16,6 +16,7 @@ use crate::paint;
 use crate::rack;
 use crate::secrets;
 use crate::repair::{random_faults, Action, Rng};
+use crate::season::{self, Season};
 use crate::story::{self, Who, CHAPTERS};
 use crate::theme::{self, Surface, THEMES};
 use glam::{vec2, Vec2, Vec3};
@@ -125,6 +126,10 @@ pub struct App {
     slider: Option<u32>,
     /// What the table shows at the moment.
     painted: Option<(usize, Surface, bool)>,
+    season: Option<Season>,
+    /// Seconds without a touch or a movement, and how visible the weather is.
+    rest: f32,
+    weather: f32,
     /// Seconds since the logo appeared, and its meshes.
     intro: f32,
     logo: Vec<(MeshId, Pass)>,
@@ -137,6 +142,9 @@ pub struct App {
     /// Set by the platform while a voice speaks: the music gets quieter.
     pub speaking: bool,
 }
+
+/// Seconds after which only the cat still moves now and then.
+const RESTLESS: f32 = 45.0;
 
 /// Where the object belongs, its faults and the state of its parts.
 type Kept<'a> = (Mode, Vec<(String, Fault)>, &'a str);
@@ -163,7 +171,7 @@ impl App {
             curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None,
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
-            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, intro: 0.0, logo: vec![], faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
+            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, logo: vec![], faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
         }
     }
 
@@ -193,6 +201,13 @@ impl App {
         self.gfx = Some(gfx);
         self.paint();
         Ok(())
+    }
+
+    /// The date of the device; anything that is no date means no season.
+    pub fn set_date(&mut self, month: u32, day: u32) {
+        self.season = Season::of(month, day);
+        self.painted = None;
+        self.paint();
     }
 
     /// Starts with the logo. Any touch skips it.
@@ -359,7 +374,11 @@ impl App {
         let (now, mood) = (Some((t, surface, self.settings.dark)), self.mood());
         if self.painted != now {
             if let Some(g) = &mut self.gfx {
-                g.paint_table(&theme::table(&mood, surface));
+                let mut px = theme::table(&mood, surface);
+                if let Some(s) = self.season.filter(|_| self.screen != Screen::Intro) {
+                    season::dress(&mut px, s, self.settings.dark);
+                }
+                g.paint_table(&px);
                 self.painted = now;
             }
         }
@@ -499,13 +518,31 @@ impl App {
             self.finished();
         }
         busy |= self.update != Update::None || self.scroll.1.abs() > 2.0;
+        self.rest = if busy || !self.fingers.is_empty() { 0.0 } else { self.rest + real.min(10.0) };
+        let shown = if self.rest < RESTLESS - 4.0 { 1.0 } else { -1.0 };
+        self.weather = (self.weather + dt * 0.5 * shown).clamp(0.0, 1.0);
         self.awake = if busy || !self.fingers.is_empty() { 0.35 } else { self.awake - dt };
-        if self.dirty || self.awake > 0.0 || !self.touches.is_empty() {
+        if self.dirty || self.awake > 0.0 || !self.touches.is_empty() || self.nap().is_some() {
             self.dirty = false;
             self.draw();
             self.pace(real, busy);
         }
         self.awake > 0.0 || self.dirty
+    }
+
+    /// When nothing needs a new picture at once: seconds until the cat and the weather would like one.
+    /// They go on slowly for a while, then only the cat stirs now and then, and at last everything rests.
+    pub fn nap(&self) -> Option<f32> {
+        let still = matches!(self.screen, Screen::Shelf | Screen::Intro) || self.sheet.is_some() || !(self.bench.lively() || self.season.is_some());
+        if still || self.rest > 600.0 && !self.bench.stirs() {
+            return None;
+        }
+        const STEP: f32 = 0.033;
+        if self.rest < RESTLESS || self.bench.stirs() {
+            return Some(STEP);
+        }
+        let k = self.rest % 9.0;
+        Some(if k < 1.8 { STEP } else { 9.0 - k })
     }
 
     fn animate(&mut self, dt: f32) -> bool {
@@ -739,6 +776,15 @@ impl App {
         c.look = if self.settings.dark { DARK } else { LIGHT };
         if self.screen != Screen::Intro {
             self.bench.draw_sparks(&mut c);
+            if let Some(s) = self.season.filter(|_| self.screen != Screen::Shelf) {
+                season::weather(&mut c, s, self.settings.dark, self.time, self.weather);
+                if s.lights {
+                    // Just below the buttons, or at the very top.
+                    let below = self.screen == Screen::Work && c.size.y > c.size.x;
+                    let free = rect(0.0, c.safe.y + if below { 63.0 } else { 0.0 }, c.size.x, c.safe.h);
+                    season::lights(&mut c, free, if below { 13.0 } else { 20.0 }, self.time, 1.0);
+                }
+            }
         }
         match self.screen {
             Screen::Intro => self.intro(&mut c),
@@ -1049,8 +1095,26 @@ impl App {
                 c.line(at(9.0, -10.0), at(2.0, 0.0), 2.6, 0x85747C, 1.0);
                 c.line(at(0.0, 1.0), at(-5.0, 7.0), 9.0, col, 1.0);
             }
+            Tool::Tweezers => {
+                c.line(at(9.0, -7.0), at(-7.0, 7.5), 3.0, 0xE2725B, 1.0);
+                c.line(at(7.0, -9.0), at(-8.0, 6.0), 3.0, 0xE2725B, 1.0);
+                c.line(at(9.0, -9.0), at(6.0, -6.0), 5.5, 0x85747C, 1.0);
+            }
+            Tool::Roller => {
+                c.line(at(-9.0, -6.0), at(5.0, -6.0), 7.0, 0x85747C, 1.0);
+                c.line(at(8.5, -6.0), at(8.5, 0.0), 2.0, 0x85747C, 1.0);
+                c.line(at(8.5, 0.0), at(0.0, 1.0), 2.0, 0x85747C, 1.0);
+                c.line(at(0.0, 3.0), at(0.0, 9.0), 4.5, 0x3F9490, 1.0);
+            }
+            Tool::Spool => {
+                c.line(at(-7.0, -8.0), at(7.0, -8.0), 3.4, 0xD8B07A, 1.0);
+                c.line(at(-7.0, 8.0), at(7.0, 8.0), 3.4, 0xD8B07A, 1.0);
+                for y in [-4.2, 0.0, 4.2] {
+                    c.line(at(-5.0, y), at(5.0, y), 3.6, 0xE08A4E, 1.0);
+                }
+            }
             _ => {
-                let col = match t { Tool::Iron => 0x3F9490, Tool::Pencil => 0xE8AE3F, Tool::Roller => 0x3F9490, Tool::Spool => 0xE08A4E, _ => 0xE2725B };
+                let col = match t { Tool::Iron => 0x3F9490, Tool::Pencil => 0xE8AE3F, _ => 0xE2725B };
                 c.line(at(9.0, -9.0), at(0.0, 0.0), 2.6, 0x85747C, 1.0);
                 c.line(at(0.0, 0.0), at(-7.0, 7.0), if t == Tool::Pencil { 4.0 } else { 7.0 }, col, 1.0);
             }
@@ -1182,8 +1246,9 @@ impl App {
             }
             self.start_free(i);
         }
-        for i in 0..n {
-            let (col, row) = ((i as f32 % columns), (i as f32 / columns).floor());
+        let ids: Vec<&str> = levels::ALL.iter().map(|l| l().id).collect();
+        for (place, i) in season::order(&ids, self.season).into_iter().enumerate() {
+            let (col, row) = ((place as f32 % columns), (place as f32 / columns).floor());
             let r = rect(left + col * (w + gap), top + row * (h + gap) + y0, w, h);
             if r.y > c.size.y || r.y + r.h < 0.0 {
                 continue;
@@ -1213,6 +1278,9 @@ impl App {
                 c.circle(p, 10.0, 0x5C9A62, 1.0);
                 c.line(p + vec2(-4.0, 0.5), p + vec2(-1.0, 3.5), 2.2, 0xFFFFFF, 1.0);
                 c.line(p + vec2(-1.0, 3.5), p + vec2(4.5, -3.0), 2.2, 0xFFFFFF, 1.0);
+            }
+            if season::FESTIVE.contains(&ids[i]) {
+                season::flake(c, vec2(r.x + 27.0, r.y + 27.0), 10.0, 0xFFFFFF);
             }
             if done {
                 c.circle(eye, 16.0, c.look.paper, 0.92);

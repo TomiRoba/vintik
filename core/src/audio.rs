@@ -202,6 +202,10 @@ impl Audio {
                     self.tune(Keys, &[(0.02, n)], 0.6, 0.26 * t);
                 }
             }
+            Cue::Purr => for i in 0..22 {
+                let f = if i < 11 { 420.0 } else { 330.0 };
+                self.play(Noise, i as f32 * 0.045, (f, f * 0.6), 0.008, 0.03, 0.5 * (0.4 + 0.6 * (i as f32 / 21.0 * 3.1).sin()));
+            },
             Cue::Tool => { self.play(Sine, 0.22, (260.0, 170.0), 0.002, 0.08, 0.26); self.play(Noise, 0.22, (1400.0, 500.0), 0.002, 0.06, 0.16) }
         }
     }

@@ -68,12 +68,15 @@ macro_rules! export {
     };
 }
 
-export!(Java_io_github_tomiroba_vintik_Native_create(env, locale: JString, save: JString, seed: jint) {
+export!(Java_io_github_tomiroba_vintik_Native_create(env, locale: JString, save: JString, seed: jint, month: jint, day: jint) {
     let (locale, save) = (string(&mut env, &locale), string(&mut env, &save));
     let mut a = APP.lock().unwrap_or_else(|e| e.into_inner());
     // The process may outlive the activity; the running game is worth keeping.
     if a.is_none() {
         a.insert(App::new(&locale, &save, seed as u32)).play_intro();
+    }
+    if let Some(a) = a.as_mut() {
+        a.set_date(month.max(0) as u32, day.max(0) as u32);
     }
 });
 
@@ -109,6 +112,8 @@ export!(Java_io_github_tomiroba_vintik_Native_frame(env, dt: jfloat) -> jint {
     })
 });
 
+// Seconds until the next picture is due when the last frame wanted none, negative if there is no need.
+export!(Java_io_github_tomiroba_vintik_Native_nap(env) -> jfloat { with(|a| a.nap().unwrap_or(-1.0)) });
 export!(Java_io_github_tomiroba_vintik_Native_scale(env) -> jfloat { with(|a| a.render_scale()) });
 
 export!(Java_io_github_tomiroba_vintik_Native_touch(env, action: jint, id: jint, x: jfloat, y: jfloat) {

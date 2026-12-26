@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 
+import java.util.Calendar;
 import java.util.Locale;
 
 /** Thin shell around the game: window, saving, sound and updates. */
@@ -25,7 +26,9 @@ public final class MainActivity extends Activity {
             w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         final SharedPreferences prefs = getSharedPreferences("game", MODE_PRIVATE);
-        Native.create(Locale.getDefault().getLanguage(), prefs.getString("save", ""), (int) System.nanoTime());
+        final Calendar today = Calendar.getInstance();
+        Native.create(Locale.getDefault().getLanguage(), prefs.getString("save", ""), (int) System.nanoTime(),
+                today.get(Calendar.MONTH) + 1, today.get(Calendar.DAY_OF_MONTH));
         view = new GameView(this, new GameView.Listener() {
             @Override public void onSave(String text) { prefs.edit().putString("save", text).apply(); }
             @Override public void onCheck() { runOnUiThread(() -> updater.start()); }

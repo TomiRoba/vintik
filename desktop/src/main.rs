@@ -6,9 +6,12 @@
 //!   --size 1080x2340 --lang ru --theme 0..4 --frames 60 --density 2.6
 //!   --level clock      opens an object in free mode, --chapter 0 one of the story
 //!   --steps 5          solves that many steps first, --turn yaw,pitch in degrees
+//!   --season winter|spring|summer|autumn   around New Year with --season holidays
+//!   --cat look|yawn|pat|pet   what the cat does
 //!   --work "clock|gear:Worn,hand:Dirty"  opens an object with these faults
 //!   --tap .5,.5,.2,.9   touches these places one after another
 //!   --drag .4,.4,.5,.4  leaves a finger on the screen after moving it there
+//!   --card 1            tells which graphics card draws
 //!   --dark              dark theme
 //!   --screen intro|title|talk|work|tool|show|paint|find|shelf|finds|pause|win
 //! repair-desktop --shot out.png --size 1024x1024 --icon screw  draws an icon
@@ -36,6 +39,18 @@ use winit::raw_window_handle::HasWindowHandle;
 use winit::window::{Window, WindowId};
 
 mod icons;
+
+/// Laptops with two graphics cards draw with the weak one unless the driver of the strong one is loaded first.
+#[cfg(windows)]
+fn wake_strong_card() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryA(name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    }
+    unsafe { LoadLibraryA(c"nvapi64.dll".as_ptr()) };
+}
+#[cfg(not(windows))]
+fn wake_strong_card() {}
 
 const DT: f32 = 1.0 / 60.0;
 
@@ -243,12 +258,18 @@ impl ApplicationHandler for Shell {
         let context = unsafe { display.create_context(&config, &ctx).expect("OpenGL ES context") }.make_current(&surface).unwrap();
         let _ = surface.set_swap_interval(&context, if hidden { SwapInterval::DontWait } else { SwapInterval::Wait(NonZeroU32::MIN) });
         let gl = unsafe { repair_core::glow::Context::from_loader_function_cstr(|s| display.get_proc_address(s)) };
+        if self.arg("--card").is_some() {
+            use repair_core::glow::HasContext;
+            println!("{}", unsafe { gl.get_parameter_string(repair_core::glow::RENDERER) });
+        }
         unsafe { self.app.attach(gl).unwrap_or_else(|e| panic!("{e}")) };
         let s = window.inner_size();
         self.app.resize(s.width as i32, s.height as i32, self.num("--density", if hidden { 2.0 } else { 1.4 }), [0.0; 4]);
         if let Some(m) = self.arg("--theme").and_then(|m| m.parse().ok()) {
             self.app.use_mood(m);
         }
+        let day = match self.arg("--season") { Some("winter") => 2, Some("spring") => 4, Some("summer") => 7, Some("autumn") => 10, Some("holidays") => 1, _ => 0 };
+        self.app.set_date(day, 1);
         self.gl = Some(Gl { window, surface, context });
         if let Some(path) = shot {
             self.prepare();
@@ -257,6 +278,10 @@ impl ApplicationHandler for Shell {
             let n = self.num("--frames", 60);
             self.run(n);
             self.drag();
+            if let Some(act) = self.arg("--cat").map(str::to_owned) {
+                self.app.bench().wake_cat(&act);
+                self.run(self.num("--after", 70));
+            }
             self.run(1);
             println!("{:.2} ms per frame, {} draw calls", start.elapsed().as_secs_f32() * 1000.0 / n.max(1) as f32, self.app.calls());
             self.shot(&path);
@@ -344,6 +369,7 @@ fn lines(code: &str) {
 }
 
 fn main() {
+    wake_strong_card();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let get = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1)).cloned();
     if let Some(path) = get("--wav") {
