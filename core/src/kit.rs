@@ -96,6 +96,11 @@ pub fn tube(points: &[V3], t: f32, color: u32) -> Shape {
     shape(Form::Tube { points: points.to_vec(), t }, color, O, Z)
 }
 
+/// Any flat outline, counter clockwise.
+pub fn outline(points: Vec<glam::Vec2>, d: f32, color: u32, at: V3) -> Shape {
+    shape(Form::Outline { points: points.into_iter().map(Into::into).collect(), d }, color, at, Z)
+}
+
 impl Shape {
     pub fn turned(mut self, x: f32, y: f32, z: f32) -> Shape {
         self.turn = [x, y, z];

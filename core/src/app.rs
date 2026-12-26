@@ -12,11 +12,13 @@ use crate::lang::{Lang, LANGUAGES};
 use crate::levels;
 use crate::mesh::Mesh;
 use crate::model::{Fault, Kind, Tool};
+use crate::paint;
 use crate::rack;
+use crate::secrets;
 use crate::repair::{random_faults, Action, Rng};
 use crate::story::{self, Who, CHAPTERS};
 use crate::theme::{self, Surface, THEMES};
-use glam::{vec2, Vec2};
+use glam::{vec2, Vec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Always light and always dark, for what lies directly on the table.
@@ -39,6 +41,8 @@ enum Screen {
     /// The mended object at work, to look at from all sides.
     Show,
     Shelf,
+    /// Everything that was hidden in the objects.
+    Finds,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +97,10 @@ pub struct App {
     mended: HashSet<String>,
     /// Coins, purchases, paint and finds.
     pub keep: Keep,
+    palette: paint::Panel,
+    /// Pictures of objects that look different now.
+    stale: Vec<usize>,
+    found: Option<secrets::Card>,
     size: (i32, i32),
     density: f32,
     insets: [f32; 4],
@@ -152,7 +160,7 @@ impl App {
         let keep = Keep::load(|k| kv.get(k).copied());
         App {
             gfx: None, canvas: Canvas::new(), bench: title_bench(), screen: Screen::Title, mode: Mode::Free(0), sheet: None, sheet_k: 0.0, closing: Sheet::Pause, screen_k: 0.0,
-            curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep,
+            curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None,
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
             slow: (0.0, 0), awake: 1.0, slider: None, painted: None, intro: 0.0, logo: vec![], faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
@@ -217,11 +225,16 @@ impl App {
     /// The back button. Returns false when the app should close.
     pub fn back(&mut self) -> bool {
         self.dirty = true;
+        if self.found.as_mut().is_some_and(|f| f.touch()) {
+            return true;
+        }
         match (self.screen, self.sheet) {
             (_, Some(Sheet::Pause)) => self.sheet = None,
             (Screen::Title, _) => return false,
             (Screen::Work, None) => self.sheet = Some(Sheet::Pause),
+            (Screen::Show, None) if self.palette.open => self.palette.open = false,
             (Screen::Show, None) => self.admired(),
+            (Screen::Finds, _) => self.go(Screen::Shelf),
             (Screen::Shelf, _) => self.go(Screen::Title),
             _ => self.leave(),
         }
@@ -239,6 +252,7 @@ impl App {
         self.touches.clear();
         self.keep_work();
         self.hush();
+        self.found = None;
         if self.screen == Screen::Work && self.sheet.is_none() && self.win_at.is_none() {
             self.sheet = Some(Sheet::Pause);
         }
@@ -262,6 +276,7 @@ impl App {
 
     fn go(&mut self, s: Screen) {
         self.screen = s;
+        self.palette.open = false;
         self.screen_k = 0.0;
         self.sheet = None;
         self.scroll.1 = 0.0;
@@ -380,6 +395,31 @@ impl App {
         self.say = Some(format!("voice/{}/{}.ogg", LANGUAGES[self.settings.lang].code, story::line_id(c, outro, line, (who == Who::You).then_some(self.settings.woman))));
     }
 
+    /// An object with the paint and the sticker the player gave it.
+    fn level(&self, i: usize) -> crate::model::Level {
+        let mut level = levels::ALL[i]();
+        if let Some(look) = self.keep.looks.get(level.id) {
+            paint::apply(&mut level, look);
+        }
+        level
+    }
+
+    /// Something hidden in the object appears once the part above it is out.
+    fn look_inside(&mut self) {
+        let r = &self.bench.repair;
+        if self.screen != Screen::Work || self.sheet.is_some() || self.curtain.is_some() || self.found.is_some() || self.bench.locked {
+            return;
+        }
+        let Some(i) = secrets::of(r.level.id).filter(|_| !self.keep.finds.contains(r.level.id)) else { return };
+        let Some(slot) = r.level.parts.iter().position(|p| p.id == secrets::ALL[i].under) else { return };
+        if r.slots[slot].item.is_none() && self.bench.calm() {
+            self.found = Some(secrets::Card::found(i, self.bench.spot_of(slot) / self.canvas.s));
+            self.keep.finds.insert(r.level.id.to_string());
+            self.cues.push(Cue::Healed);
+            self.save = true;
+        }
+    }
+
     fn open(&mut self, to: Option<(Mode, Start)>) {
         let mut state = None;
         let mut bench = match to {
@@ -389,7 +429,7 @@ impl App {
                     Mode::Story(c) => levels::index(CHAPTERS[c].level).expect("level of the chapter"),
                     Mode::Free(i) | Mode::Look(i) => i,
                 };
-                let level = levels::ALL[i]();
+                let level = self.level(i);
                 let kept = if start == Start::Resume { self.kept().map(|k| (k.1, k.2.to_string())) } else { None };
                 self.faults = match (mode, kept) {
                     (_, Some(k)) => { state = Some(k.1); k.0 }
@@ -419,6 +459,7 @@ impl App {
         }
         self.paint();
         self.win_at = None;
+        self.found = None;
         match to {
             None => self.go(Screen::Title),
             Some((mode, _)) => {
@@ -450,6 +491,7 @@ impl App {
         // The logo takes equally long on slow devices.
         busy |= self.animate(dt) | self.play_logo(real.clamp(0.0, 0.25));
         self.cues.append(&mut self.bench.cues);
+        self.look_inside();
         if self.bench.alive.is_some() && self.screen == Screen::Work && self.win_at.is_none() {
             self.win_at = Some(self.time + 1.5);
         }
@@ -479,6 +521,13 @@ impl App {
         step(&mut self.tool.1, f32::from(tool.is_some()), 6.0);
         let mut busy = step(&mut self.sheet_k, f32::from(self.sheet.is_some()), 5.0);
         busy |= step(&mut self.screen_k, 1.0, 3.6);
+        busy |= self.palette.update(dt);
+        if let Some(f) = &mut self.found {
+            busy = true;
+            if !f.update(dt) {
+                self.found = None;
+            }
+        }
         if self.dragging.is_none() {
             self.scroll.0 += self.scroll.1 * dt;
             self.scroll.1 *= (-dt * 4.0).exp();
@@ -571,6 +620,11 @@ impl App {
             match kind {
                 Touch::Down => {
                     self.fingers.insert(id, px);
+                    // An open card takes the whole gesture.
+                    if self.fingers.len() == 1 && self.found.as_mut().is_some_and(|f| f.touch()) {
+                        self.cues.push(Cue::Tap);
+                        break;
+                    }
                     if self.fingers.len() == 1 {
                         (ptr.pos, ptr.down, ptr.pressed) = (p, true, true);
                         self.dragging = Some((p, false));
@@ -598,7 +652,7 @@ impl App {
                                 *moving = true;
                                 self.scroll.0 -= step.y;
                                 self.scroll.1 = self.scroll.1 * 0.5 - step.y * 60.0 * 0.5;
-                                if self.screen == Screen::Shelf && self.sheet.is_none() {
+                                if matches!(self.screen, Screen::Shelf | Screen::Finds) && self.sheet.is_none() {
                                     self.canvas.let_go();
                                 }
                             }
@@ -641,7 +695,9 @@ impl App {
             return title_buttons(&self.canvas, true).iter().any(|r| r.grow(6.0).contains(p));
         }
         if self.screen == Screen::Show {
-            return done_button(&self.canvas).grow(6.0).contains(p);
+            let done = done_button(&self.canvas);
+            let wide = Rect { w: done.w + 58.0, ..done };
+            return wide.grow(6.0).contains(p) || self.palette.open && paint::Panel::area(&self.canvas, done).contains(p);
         }
         p.y < s.y + 66.0 && (p.x < s.x + 70.0 || p.x > s.x + s.w - 126.0)
     }
@@ -661,9 +717,10 @@ impl App {
     fn draw(&mut self) {
         let Some(mut gfx) = self.gfx.take() else { return };
         if self.screen == Screen::Shelf {
+            self.stale.drain(..).for_each(|i| gfx.forget_picture(i));
             // One picture per frame, so the shelf opens without a pause.
             if let Some(i) = (0..levels::count()).find(|&i| !gfx.has_picture(i)) {
-                Bench::portrait(levels::ALL[i](), &mut gfx, &THEMES[0], i);
+                Bench::portrait(self.level(i), &mut gfx, &THEMES[0], i);
                 self.dirty = true;
             }
         }
@@ -695,6 +752,10 @@ impl App {
             Screen::Work => self.work(&mut c),
             Screen::Show => self.show(&mut c),
             Screen::Shelf => self.shelf(&mut c, &gfx),
+            Screen::Finds => self.finds(&mut c),
+        }
+        if let (Some(f), None) = (&self.found, self.sheet) {
+            f.draw(&mut c, &self.lang, self.mood().accent);
         }
         if self.sheet_k > 0.0 {
             self.sheets(&mut c);
@@ -1017,12 +1078,38 @@ impl App {
         c.text(Face::Heading, size, r.center().x, r.y + 38.0, 0.5, name, c.look.ink, 1.0);
         c.text(Face::Bold, 14.0, r.center().x, r.y + 62.0, 0.5, line, self.accent(), 1.0);
         let done = done_button(c);
+        if self.icon(c, 31, vec2(done.x + done.w + 35.0, done.center().y), Icon::Brush) {
+            self.palette.open = !self.palette.open;
+        }
+        let id = self.bench.repair.level.id;
+        let i = levels::index(id).unwrap_or(0);
+        if self.palette.visible() {
+            let mut look = self.keep.looks.get(id).copied().unwrap_or_default();
+            let accent = self.accent();
+            if let Some(cue) = self.palette.draw(c, done, accent, paint::original(&levels::ALL[i]()), &mut look) {
+                self.cues.push(cue);
+                self.keep.looks.insert(id.to_string(), look);
+                let level = self.level(i);
+                if look.sticker.is_some() && cue == Cue::Snap {
+                    if let Some(place) = paint::place(&level) {
+                        self.bench.show_side(place.2 * Vec3::Z);
+                    }
+                }
+                self.bench.recolour(level);
+                self.stale.push(i);
+                self.save = true;
+            }
+        }
         let tip = self.lang.t("Drag to look around, tap it to hear it again");
         let lines = c.wrap(Face::Bold, 13.5, if beside { done.w - 24.0 } else { s.w - 60.0 }, tip);
         let tw = lines.iter().map(|l| c.width(Face::Bold, 13.5, l)).fold(0.0, f32::max) + 28.0;
         let th = lines.len() as f32 * 18.0 + 12.0;
         let t = rect(done.center().x - tw * 0.5, done.y - 12.0 - th, tw, th);
-        c.rrect(t, 15.0, 0x3A2F3C, 0.6);
+        // The colours take its place.
+        let lines = if self.palette.visible() { vec![] } else { lines };
+        if !lines.is_empty() {
+            c.rrect(t, 15.0, 0x3A2F3C, 0.6);
+        }
         for (i, l) in lines.iter().enumerate() {
             c.text(Face::Bold, 13.5, t.center().x, t.y + 19.5 + i as f32 * 18.0, 0.5, l, PAPER, 1.0);
         }
@@ -1079,7 +1166,14 @@ impl App {
         c.text(Face::Heading, 34.0, s.x + 78.0, s.y + 48.0 + y0, 0.0, self.lang.t("Workshop"), c.look.ink, 1.0);
         let count = format!("{} {} / {}", self.lang.t("Mended:"), self.mended.len(), n);
         c.text(Face::Body, 15.0, s.x + 79.0, s.y + 72.0 + y0, 0.0, &count, c.look.soft, 1.0);
-        let surprise = rect(s.x + 16.0, s.y + 92.0 + y0, (s.w - 32.0).min(360.0), 46.0);
+        let row = (s.w - 32.0).min(480.0);
+        let surprise = rect(s.x + 16.0, s.y + 92.0 + y0, row * 0.6 - 5.0, 46.0);
+        let finds = format!("{} {} / {}", self.lang.t("Finds"), secrets::count(&self.keep.finds), secrets::ALL.len());
+        if self.button_raw(c, 42, rect(surprise.x + row * 0.6 + 5.0, surprise.y, row * 0.4 - 5.0, 46.0), &finds, false) {
+            self.go(Screen::Finds);
+            self.scroll = (0.0, 0.0);
+            return;
+        }
         if self.button(c, 40, surprise, "Surprise me", true) {
             let last = if let Mode::Free(i) | Mode::Look(i) = self.mode { i } else { n };
             let mut i = self.rng.below(n);
@@ -1136,6 +1230,24 @@ impl App {
         if self.icon(c, 41, vec2(s.x + 38.0, s.y + 44.0 + y0), Icon::Back) {
             self.go(Screen::Title);
         }
+    }
+
+    fn finds(&mut self, c: &mut Canvas) {
+        c.alpha = ease(self.screen_k);
+        let max = secrets::depth(c);
+        let slack = if self.dragging.is_some_and(|d| d.1) { 50.0 } else { 0.0 };
+        self.scroll.0 = self.scroll.0.clamp(-slack, max + slack);
+        let y = self.scroll.0;
+        c.block(self.found.is_some());
+        if let Some(i) = secrets::page(c, &self.lang, &self.keep.finds, y) {
+            self.found = Some(secrets::Card::again(i));
+            self.cues.push(Cue::Pick);
+        }
+        if self.icon(c, 43, vec2(c.safe.x + 38.0, c.safe.y + 44.0 - y), Icon::Back) {
+            self.go(Screen::Shelf);
+            self.scroll = (0.0, 0.0);
+        }
+        c.block(false);
     }
 
     fn sheets(&mut self, c: &mut Canvas) {
@@ -1434,6 +1546,20 @@ impl App {
         self.go(Screen::Shelf);
     }
 
+    pub fn open_finds(&mut self) {
+        self.go(Screen::Finds);
+    }
+
+    /// Opens the colours beside the finished object.
+    pub fn open_palette(&mut self) {
+        self.palette.open = true;
+    }
+
+    /// The story of a find is on the screen.
+    pub fn reading(&self) -> bool {
+        self.found.is_some()
+    }
+
     pub fn open_menu(&mut self) {
         self.sheet = Some(Sheet::Pause);
     }
@@ -1469,8 +1595,9 @@ fn done_button(c: &Canvas) -> Rect {
     let s = c.safe;
     // Held sideways there is no room below the object.
     let beside = s.w > s.h * 1.3;
-    let w = if beside { (s.w * 0.28).min(260.0) } else { (s.w - 60.0).min(300.0) };
-    rect(if beside { s.x + s.w - w - 24.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - 74.0, w, 54.0)
+    // The brush has its place on the right.
+    let w = if beside { (s.w * 0.28).min(260.0) } else { (s.w - 60.0).min(330.0) };
+    rect(if beside { s.x + s.w - w - 24.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - 74.0, w - 58.0, 54.0)
 }
 
 fn ease(k: f32) -> f32 {
@@ -1525,7 +1652,7 @@ fn hand(c: &mut Canvas, p: Vec2, k: f32, a: f32) {
 }
 
 #[derive(Clone, Copy)]
-enum Icon { Pause, Hint, Flip, Settings, Back, Skip, Eye }
+enum Icon { Pause, Hint, Flip, Settings, Back, Skip, Eye, Brush }
 
 impl Icon {
     fn draw(self, c: &mut Canvas, p: Vec2, col: u32) {
@@ -1556,6 +1683,7 @@ impl Icon {
                     c.circle(at(x, y), 1.8, c.look.paper, 1.0);
                 }
             }
+            Icon::Brush => paint::brush(c, p, col, 0xE2725B),
             Icon::Back => {
                 c.line(at(3.5, -8.0), at(-4.5, 0.0), 3.6, col, 1.0);
                 c.line(at(-4.5, 0.0), at(3.5, 8.0), 3.6, col, 1.0);

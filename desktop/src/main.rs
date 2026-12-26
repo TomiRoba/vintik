@@ -7,9 +7,10 @@
 //!   --level clock      opens an object in free mode, --chapter 0 one of the story
 //!   --steps 5          solves that many steps first, --turn yaw,pitch in degrees
 //!   --work "clock|gear:Worn,hand:Dirty"  opens an object with these faults
+//!   --tap .5,.5,.2,.9   touches these places one after another
 //!   --drag .4,.4,.5,.4  leaves a finger on the screen after moving it there
 //!   --dark              dark theme
-//!   --screen intro|title|talk|work|tool|show|shelf|pause|win
+//!   --screen intro|title|talk|work|tool|show|paint|find|shelf|finds|pause|win
 //! repair-desktop --shot out.png --size 1024x1024 --icon screw  draws an icon
 //! repair-desktop --lines ru            prints the lines of the story for recording
 //! repair-desktop --wav out.wav        writes a minute of music, --track 0..2
@@ -95,6 +96,7 @@ impl Shell {
         match screen.as_str() {
             "intro" => self.app.play_intro(),
             "shelf" => self.app.open_shelf(),
+            "finds" => self.app.open_finds(),
             "pause" => {
                 self.app.check = Some(match self.arg("--check") {
                     Some("latest") => Check::Latest("0.2.1".into()),
@@ -150,6 +152,23 @@ impl Shell {
                 self.app.touch(Touch::Up, 0, size.width as f32 * 0.5, size.height as f32 * 0.4);
                 self.run(120);
             }
+            "paint" => {
+                for _ in 0..400 {
+                    self.app.auto_step();
+                }
+                self.run(2);
+                self.app.bench().play_again();
+                self.run(150);
+                self.app.open_palette();
+                self.run(20);
+            }
+            "find" => {
+                // Takes the object apart until something falls out.
+                self.run(60);
+                while !self.app.reading() && self.app.auto_step() {
+                    (0..70).for_each(|_| if !self.app.reading() { self.run(1) });
+                }
+            }
             "win" => {
                 let size = self.gl.as_ref().unwrap().window.inner_size();
                 let (x, y) = (size.width as f32 * 0.5, size.height as f32 * 0.42);
@@ -163,6 +182,18 @@ impl Shell {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn tap(&mut self) {
+        let Some(v) = self.arg("--tap").map(|v| v.split(',').map(|v| v.parse::<f32>().expect("number")).collect::<Vec<_>>()) else { return };
+        let size = self.gl.as_ref().unwrap().window.inner_size();
+        for p in v.chunks(2) {
+            let (x, y) = (p[0] * size.width as f32, p[1] * size.height as f32);
+            self.app.touch(Touch::Down, 0, x, y);
+            self.run(4);
+            self.app.touch(Touch::Up, 0, x, y);
+            self.run(40);
         }
     }
 
@@ -221,6 +252,7 @@ impl ApplicationHandler for Shell {
         self.gl = Some(Gl { window, surface, context });
         if let Some(path) = shot {
             self.prepare();
+            self.tap();
             let start = Instant::now();
             let n = self.num("--frames", 60);
             self.run(n);

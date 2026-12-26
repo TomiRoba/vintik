@@ -29,7 +29,7 @@ pub enum Note { Held(&'static str), Inside(&'static str), Broken, NoPlace }
 
 const FOV: f32 = 28.0;
 const CENTER: Vec3 = vec3(0.0, 2.0, 0.0);
-const TO_EYE: Vec3 = vec3(0.0, 0.8, 0.6);
+pub const TO_EYE: Vec3 = vec3(0.0, 0.8, 0.6);
 const UP: Vec3 = vec3(0.0, 0.6, -0.8);
 
 #[derive(Clone, Copy, Debug)]
@@ -206,6 +206,14 @@ pub struct Bench {
     rubbed: f32,
     /// Where the hint grabs its item, in item coordinates.
     grip: Option<(ItemId, Vec3)>,
+    /// Parts with wet paint: their former colours and how far the new one has spread.
+    wet: Vec<Wet>,
+}
+
+struct Wet {
+    part: usize,
+    old: Vec<[u8; 4]>,
+    k: f32,
 }
 
 fn smooth(k: f32) -> f32 {
@@ -276,7 +284,7 @@ impl Bench {
             idle_turn: false, tall: true, locked: false,
             cam: Camera { vp: Mat4::IDENTITY, inv: Mat4::IDENTITY, eye: Vec3::Y, w: 1.0, h: 1.0 },
             dist: 10.0, homes, rack, dish: rest, mug: None, carton: None, jolt: 0.0, cloth: Cloth::default(), tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
-            cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None,
+            cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None, wet: vec![],
         }
     }
 
@@ -594,7 +602,16 @@ impl Bench {
     }
 
     fn turn_front(&mut self, slot: SlotId) {
-        let d = Vec3::from(self.repair.part(slot).dir);
+        self.turn_side(self.repair.part(slot).dir.into());
+    }
+
+    /// Shows this side of the finished object for a while.
+    pub fn show_side(&mut self, d: Vec3) {
+        self.still = 0.0;
+        self.turn_side(d);
+    }
+
+    fn turn_side(&mut self, d: Vec3) {
         let level = &self.repair.level;
         let pitch = if d.y > 0.7 { 0.25 } else if d.y < -0.7 { -2.4 } else { level.view.0.to_radians().min(-0.2) };
         let mut yaw = if d.y.abs() > 0.7 { self.yaw } else { -d.x.atan2(d.z) + level.view.1.to_radians() * 0.5 };
@@ -1311,6 +1328,9 @@ impl Bench {
         if let Some(t) = &mut self.alive {
             *t += dt;
         }
+        for w in &mut self.wet {
+            w.k = (w.k + dt * 1.7).min(1.0);
+        }
         self.still += dt;
         let showing = self.alive.is_some() && !self.locked && self.still > 3.0;
         if (self.idle_turn || showing) && self.grab == Grab::None {
@@ -1475,6 +1495,48 @@ impl Bench {
         }
     }
 
+    /// Gives the object another look, see `paint::apply`. The new colour spreads from below.
+    pub fn recolour(&mut self, level: Level) {
+        for (i, p) in level.parts.iter().enumerate() {
+            let new = Mesh::build(&p.shape);
+            if new.solid != self.looks[i].cpu.solid {
+                let old = self.looks[i].cpu.solid.iter().map(|v| v.col).collect();
+                self.looks[i].cpu = new;
+                self.wet.retain(|w| w.part != i);
+                self.wet.push(Wet { part: i, old, k: 0.0 });
+            }
+        }
+        self.repair.level = level;
+    }
+
+    fn dry(&mut self, gfx: &mut Gfx) {
+        for w in &self.wet {
+            let l = &self.looks[w.part];
+            let mut v = l.cpu.solid.clone();
+            let at = l.center.y - l.radius + (w.k * 1.25 - 0.1) * l.radius * 2.0;
+            for (v, old) in v.iter_mut().zip(&w.old) {
+                let k = ((at - v.pos[1] + 0.06 * (v.pos[0] * 7.0).sin()) / (l.radius * 0.16)).clamp(0.0, 1.0);
+                for (new, old) in v.col.iter_mut().zip(old).take(3) {
+                    *new = (*old as f32 + (*new as f32 - *old as f32) * k) as u8;
+                }
+            }
+            if let Some(m) = l.gpu.iter().find(|m| m.1 == Pass::Solid) {
+                gfx.update(m.0, &v);
+            }
+        }
+        self.wet.retain(|w| w.k < 1.0);
+    }
+
+    /// Whether the hands are free and nothing is in the air.
+    pub fn calm(&self) -> bool {
+        self.grab == Grab::None && self.views.iter().all(|v| v.k >= 1.0)
+    }
+
+    /// Where a part belongs, in pixels.
+    pub fn spot_of(&self, slot: SlotId) -> Vec2 {
+        self.cam.project(self.seat_empty(slot).pos)
+    }
+
     pub fn ready(&self) -> bool {
         self.ready
     }
@@ -1578,6 +1640,9 @@ impl Bench {
     }
 
     pub fn draw(&mut self, gfx: &mut Gfx, theme: &Theme) {
+        if !self.wet.is_empty() {
+            self.dry(gfx);
+        }
         if let Some(t) = &self.tools {
             if std::mem::take(&mut self.cloth.moved) {
                 gfx.update(t.napkin, &self.cloth.mesh());

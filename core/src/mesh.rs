@@ -76,6 +76,7 @@ impl Mesh {
             Form::Cone { r1, r2, len } => cone(*r1, *r2, *len, &mut emit),
             Form::Ball { r, squash } => ball(*r, Vec3::from(*squash), &mut emit),
             Form::Torus { r, t } => torus(*r, *t, &mut emit),
+            Form::Outline { points, d } => extrude(&[points.iter().map(|p| Vec2::from(*p)).collect()], *d, 0.0, &mut emit),
             Form::Tube { points, t } => tube(points, *t, 10, &mut emit),
         }
     }

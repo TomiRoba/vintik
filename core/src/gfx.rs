@@ -228,6 +228,13 @@ impl Gfx {
         self.pictures.contains_key(&id)
     }
 
+    /// The object looks different now, so its picture has to be taken again.
+    pub fn forget_picture(&mut self, id: usize) {
+        if let Some(t) = self.pictures.remove(&id) {
+            unsafe { self.free(t) };
+        }
+    }
+
     /// Renders an object into a texture for the shelf.
     pub fn take_picture(&mut self, id: usize, vp: Mat4, eye: Vec3, light: &Light, draws: &[Draw]) {
         unsafe {

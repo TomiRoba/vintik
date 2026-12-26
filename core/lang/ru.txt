@@ -311,6 +311,35 @@ Front lens = Передняя линза
 # paint
 
 # secrets
+Found inside = Нашлось внутри
+Tap to put it away = Нажмите, чтобы убрать
+Finds = Находки
+Things that waited inside = Ждали своего часа внутри
+Not found yet = Ещё не найдено
+The very first ticket = Самый первый билет
+A pressed forget-me-not = Засушенная незабудка
+A note behind the tape = Записка за кассетой
+A tiny photograph = Крошечная фотография
+A lucky coin = Счастливая монетка
+The secret code = Секретный код
+The drivers of line 9 = Водители девятки
+A little key = Маленький ключик
+The smallest timetable = Самое маленькое расписание
+A four-leaf clover = Четырёхлистный клевер
+A number on a slip = Номер на клочке бумаги
+Three frames of film = Три кадра плёнки
+A tram ticket with the number 000001, folded small and tucked behind the batteries. Otto sold it on his first morning and bought it himself, because nobody else had come yet. The second passenger was Mrs. Varga. = Трамвайный билет номер 000001, сложенный вчетверо и спрятанный за батарейками. Отто продал его в своё первое утро и сам же купил, потому что больше никто не пришёл. Второй пассажиркой стала госпожа Варга.
+A dry blue flower between the wheels, wrapped in stamp paper. Mr. Varga left one on her counter at the post office every Monday, and never said a word about it. So this is where the last one went. = Сухой голубой цветок между шестерёнками, завёрнутый в почтовую бумагу. Господин Варга каждый понедельник оставлял такой у её окошка на почте и ни разу ничего не сказал. Вот, значит, куда делся последний.
+"Leon, when you forget the middle part, do not worry. I always forgot it too, and hummed until it came back." The handwriting leans to the right, as if it were in a hurry to sing. = «Леон, если забудешь середину песни, не переживай. Я тоже вечно её забывала и просто мычала мотив, пока слова не возвращались». Буквы клонятся вправо, будто торопятся запеть.
+Under the roof sits a photo no bigger than a stamp: Grandpa in his driver's cap with a very small Mira on his knee. On the back he wrote: "My best conductor. Never lets anybody ride without a smile." = Под крышей лежит фотография размером с почтовую марку: дедушка в фуражке водителя, а на коленях у него совсем маленькая Мира. На обороте написано: «Мой лучший кондуктор. Никого не пускает без улыбки».
+An old coin, worn smooth by a thumb. Mr. Varga held it whenever he waited for the right light. Mrs. Varga says that explains why he was always a little late, and why every picture was worth it. = Старая монетка, гладкая от прикосновений. Господин Варга вертел её в пальцах, пока ждал нужного света. Госпожа Варга говорит, теперь понятно, почему он вечно опаздывал и почему каждый снимок того стоил.
+A scrap of paper in the cartridge slot: "Up, up, left, jump. Do not tell Sam!" Under it, in another pen: "Sam, I know you will look here one day. Now you may use it. Your sister." = Клочок бумаги в гнезде картриджа: «Вверх, вверх, влево, прыжок. Сэму не говорить!» А ниже другой ручкой: «Сэм, я знаю, что однажды ты сюда заглянешь. Теперь можно. Твоя сестра».
+Five people in caps stand in front of a shining tram, and all of them are laughing. Otto is the one without a moustache. He says the joke was so good that the tram left four minutes late, for the only time that year. = Пятеро в фуражках стоят перед сияющим трамваем, и все хохочут. Отто тот, что без усов. Он уверяет, что шутка была отличная: из-за неё трамвай ушёл на четыре минуты позже, единственный раз за весь год.
+It hangs on a red thread with a paper tag: "For whoever hums along." It fits no lock at the last stop. Leon wears it on his accordion now, and says that it has opened quite a lot already. = Он висит на красной нитке с бумажной биркой: «Тому, кто подпевает». На конечной нет ни одного замка, к которому он подходит. Теперь Леон носит его на аккордеоне и говорит, что ключик уже многое открыл.
+Every departure of the number nine is written on a paper as thin as a petal. Beside the last one Grandpa made a note: "Wait two more minutes. Somebody is always running." = На бумаге тоньше лепестка записаны все отправления девятки. Рядом с последним дедушка сделал пометку: «Подождать ещё две минуты. Кто-нибудь всегда бежит».
+Sam pressed it into the case on the first day as a parcel courier. It has been through rain, two dogs and three hundred stairs a day. Sam is sure it works: the rails broke the glass, but not the phone. = Сэм вложил его под крышку в первый день работы курьером. Клевер пережил дожди, двух собак и по триста ступенек в день. Сэм уверен, что он помогает: рельсы разбили стекло, но не сам телефон.
+"Counter 3, ask for the lady with the pearls." It is Mr. Varga's hand. He rang this office by mistake, she connected the call, and he kept dialling the wrong number for a whole summer. = «Окошко 3, спросить даму с жемчугом». Это почерк господина Варги. Он попал на почту по ошибке, она соединила, и потом он целое лето нарочно набирал неправильный номер.
+Hold it up to the lamp: two children wave from the platform, and an empty tram waves back with its wipers. The girl has Mrs. Varga's smile. The boy is saluting, just as Otto still does every morning. = Если поднести плёнку к лампе, видно: двое детей машут с платформы, а пустой трамвай машет им в ответ дворниками. У девочки улыбка госпожи Варги. Мальчик отдаёт честь, точь-в-точь как Отто каждое утро.
 
 # room
 
