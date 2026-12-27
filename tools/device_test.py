@@ -106,8 +106,12 @@ def serve(apk, version):
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path.endswith(".json"):
-                asked.append(time.time())
+            if self.path.endswith("/update.json"):
+                # Missing at first, then the app has to ask the other address.
+                asked.append(self.path)
+                if len(asked) == 1:
+                    self.send_error(403)
+                    return
             body = json.dumps(info).encode() if self.path.endswith(".json") else data
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
@@ -211,7 +215,7 @@ def update(d, new):
     d.tap(d.w * .5, d.h * .5 + 239 * k)
     time.sleep(3)
     d.shot("11-checked")
-    if len(asked) != before + 1:
+    if len(asked) != before + 1 or before < 2:
         sys.exit("The button did not look for updates")
 
 

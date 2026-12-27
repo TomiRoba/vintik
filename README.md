@@ -44,7 +44,7 @@ python tools/build_apk.py
 
 The package needs Rust with the targets `aarch64-linux-android`, `armv7-linux-androideabi` and `x86_64-linux-android`, a JDK, and the Android SDK with platform 36, build-tools 36 and an NDK. The result is in `build/`.
 
-Releases are signed with a private key: `tools/build_apk.py --release` reads `~/.android/vintik.properties` with the lines `storeFile=`, `storePassword=` and `keyAlias=`. Updates only install over an app signed with the same key.
+Releases are signed with a private key: `tools/build_apk.py --release` reads `~/.android/vintik.properties` with the lines `storeFile=`, `storePassword=` and `keyAlias=`. Updates only install over an app signed with the same key. Upload `build/update.json` to the release together with the package: the game looks there for new versions.
 
 New objects are welcome: see [docs/LEVELS.md](docs/LEVELS.md). The story is ready for recorded voices: see [docs/VOICES.md](docs/VOICES.md).
 

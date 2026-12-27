@@ -2,8 +2,10 @@
 <resources>
     <!-- The Russian name is in values-ru. The title screen uses TITLE in core/src/app.rs. -->
     <string name="app_name">Vintik</string>
-    <!-- https://api.github.com/repositories/ID/releases/latest, empty turns updates off. -->
-    <string name="update_url" translatable="false">https://api.github.com/repositories/1512490650/releases/latest</string>
+    <!-- A file of the latest release, written by build_apk.py. Empty turns updates off. -->
+    <string name="update_url" translatable="false">https://github.com/TomiRoba/vintik/releases/latest/download/update.json</string>
+    <!-- Asked when that one is missing. GitHub answers it only 60 times an hour for everybody behind the same address. -->
+    <string name="update_url_api" translatable="false">https://api.github.com/repositories/1512490650/releases/latest</string>
     <!-- Only turned on by the update-url option of build_apk.py. -->
     <bool name="insecure_updates">false</bool>
     <color name="table">#FFE9BE93</color>

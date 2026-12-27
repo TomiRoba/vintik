@@ -11,6 +11,8 @@ platform 36, build-tools 36 and an NDK (found through ANDROID_HOME).
 
 import argparse
 import concurrent.futures
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -78,7 +80,9 @@ def build_java(sdk, tools, work, args, version, code):
     if args.update_url:
         config = res / "values/config.xml"
         c = config.read_text("utf-8")
-        c = re.sub(r'(name="update_url"[^>]*>)[^<]*', lambda m: m[1] + args.update_url, c)
+        other = args.update_url.rsplit("/", 1)[0] + "/update.json"
+        c = re.sub(r'(name="update_url"[^>]*>)[^<]*', lambda m: m[1] + other, c)
+        c = re.sub(r'(name="update_url_api"[^>]*>)[^<]*', lambda m: m[1] + args.update_url, c)
         c = c.replace('"insecure_updates">false', '"insecure_updates">true')
         config.write_text(c, "utf-8")
         text = text.replace("<application", '<application android:usesCleartextTraffic="true"')
@@ -114,6 +118,18 @@ def signing(args):
         sys.exit(f"{KEY} is missing, see README")
     p = dict(l.strip().split("=", 1) for l in KEY.read_text("utf-8").splitlines() if "=" in l)
     return KEY.parent / p["storeFile"], p["keyAlias"], p["storePassword"]
+
+
+def describe(apk, version):
+    """Writes update.json, which has to be uploaded to the release together with the package."""
+    config = (ANDROID / "res/values/config.xml").read_text("utf-8")
+    page = re.search(r'name="update_url"[^>]*>([^<]*)/latest/download/', config)[1]
+    data = apk.read_bytes()
+    info = {"tag_name": f"v{version}", "assets": [{
+        "name": apk.name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+        "browser_download_url": f"{page}/download/v{version}/{apk.name}",
+    }]}
+    apk.with_name("update.json").write_text(json.dumps(info, indent=2) + "\n", "utf-8")
 
 
 def main():
@@ -157,6 +173,8 @@ def main():
             "--ks-pass", "env:REPAIR_PASS", "--key-pass", "env:REPAIR_PASS", "--v4-signing-enabled", "false",
             "--out", aligned.with_name("signed.apk"), aligned, env=env)
         shutil.move(aligned.with_name("signed.apk"), out)
+    if args.release:
+        describe(out, version)
     print(f"{out}  {out.stat().st_size / 1e6:.2f} MB")
 
 

@@ -99,18 +99,17 @@ final class Updater {
     }
 
     private void work() throws Exception {
-        HttpURLConnection http = open(activity.getString(R.string.update_url));
         JSONObject release;
         try {
-            // 404: no release yet, or the repository is private.
-            if (http.getResponseCode() == HttpURLConnection.HTTP_NOT_FOUND) {
-                ui.post(listener::onUpToDate);
-                return;
-            }
-            if (http.getResponseCode() != 200) throw new IOException("HTTP " + http.getResponseCode());
-            release = new JSONObject(readText(http.getInputStream()));
-        } finally {
-            http.disconnect();
+            release = ask(R.string.update_url);
+        } catch (Exception e) {
+            Log.w(TAG, "No answer, asking the other address", e);
+            release = null;
+        }
+        if (release == null) release = ask(R.string.update_url_api);
+        if (release == null) {
+            ui.post(listener::onUpToDate);
+            return;
         }
         String version = release.getString("tag_name").replaceFirst("^v", "");
         JSONObject asset = findApk(release.getJSONArray("assets"));
@@ -131,6 +130,18 @@ final class Updater {
         if (info == null || !info.packageName.equals(activity.getPackageName())) throw new IOException("Not our package");
         ui.post(listener::onInstalling);
         install(apk);
+    }
+
+    /** The latest release, or null if there is none at this address. */
+    private JSONObject ask(int url) throws Exception {
+        HttpURLConnection http = open(activity.getString(url));
+        try {
+            if (http.getResponseCode() == HttpURLConnection.HTTP_NOT_FOUND) return null;
+            if (http.getResponseCode() != 200) throw new IOException("HTTP " + http.getResponseCode());
+            return new JSONObject(readText(http.getInputStream()));
+        } finally {
+            http.disconnect();
+        }
     }
 
     private static JSONObject findApk(JSONArray assets) throws Exception {
