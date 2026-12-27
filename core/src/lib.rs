@@ -9,6 +9,7 @@ pub mod cat;
 pub mod faces;
 pub mod gfx;
 pub mod hands;
+pub mod intro;
 pub mod keep;
 pub mod kit;
 pub mod lang;

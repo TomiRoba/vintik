@@ -34,6 +34,8 @@ final class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
     private float scale;
     private final Runnable wake = this::requestRender;
     private long last;
+    /** Pictures drawn below the cover. */
+    private int covered = 2;
 
     GameView(Context context, Listener listener) {
         super(context);
@@ -43,6 +45,11 @@ final class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         setPreserveEGLContextOnPause(true);
         setRenderer(this);
         setRenderMode(RENDERMODE_WHEN_DIRTY);
+    }
+
+    /** Hides the empty surface, which is black, until there is a picture. */
+    void cover(int color) {
+        setBackgroundColor(color);
     }
 
     /** Runs something on the GL thread, where the game lives, and draws a new picture. */
@@ -116,6 +123,11 @@ final class GameView extends GLSurfaceView implements GLSurfaceView.Renderer {
         String say = Native.say();
         if (say != null) listener.onSay(say, Native.volume());
         if (Native.check()) listener.onCheck();
+        if (covered > 0) {
+            // The first picture is only visible once the second is being drawn.
+            if (--covered == 0) post(() -> setBackground(null));
+            else requestRender();
+        }
         final float wanted = Native.scale();
         if (wanted > 0 && wanted != scale) post(() -> applyScale(wanted));
         if ((bits & Native.MORE) != 0) {

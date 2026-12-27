@@ -28,7 +28,7 @@ pub enum Cue {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Note { Held(&'static str), Inside(&'static str), Broken, NoPlace }
 
-const FOV: f32 = 28.0;
+pub const FOV: f32 = 28.0;
 const CENTER: Vec3 = vec3(0.0, 2.0, 0.0);
 pub const TO_EYE: Vec3 = vec3(0.0, 0.8, 0.6);
 const UP: Vec3 = vec3(0.0, 0.6, -0.8);
@@ -1816,26 +1816,6 @@ impl Bench {
         draws.iter().for_each(|d| gfx.remove(d.mesh));
     }
 
-    /// The screw of the logo on its way into the table, `t` seconds after the start of the game.
-    pub fn logo(gfx: &mut Gfx, theme: &Theme, mesh: &[(MeshId, Pass)], table: Option<MeshId>, size: (i32, i32), t: f32) {
-        let aspect = size.0 as f32 / size.1 as f32;
-        let look = vec3(0.0, 1.32, 0.0);
-        let near = 1.0 + 0.16 * (1.0 - smooth(t / 1.6));
-        let dist = 2.85 / ((FOV.to_radians() * 0.5).tan() * aspect.min(1.0)) / near;
-        let target = look - UP * if aspect < 1.0 { 0.5 } else { 0.7 };
-        let eye = target + TO_EYE * dist;
-        let vp = Mat4::perspective_rh_gl(FOV.to_radians(), aspect, dist * 0.3, dist * 2.5) * Mat4::look_at_rh(eye, target, UP);
-        // It drops onto its tip first and then turns in.
-        let axis = Vec3::from(rack::logo_axis(1.0)).normalize();
-        let (fall, drive) = ((t / LOGO_LANDS).clamp(0.0, 1.0), ((t - LOGO_LANDS) / (LOGO_DONE - LOGO_LANDS)).clamp(0.0, 1.0));
-        let drive = drive * drive * (3.0 - 2.0 * drive);
-        let rise = 9.0 * (1.0 - fall * fall) + rack::LOGO_DEPTH * (1.0 - drive);
-        let turn = (1.0 - fall) * 5.0 + (1.0 - drive) * TAU * 1.75;
-        let m = Mat4::from_translation(vec3(0.0, 0.33, 0.0) + axis * rise) * Mat4::from_quat(Quat::from_axis_angle(axis, turn));
-        let draws: Vec<Draw> = mesh.iter().map(|&(id, pass)| Draw::new(id, m, pass)).collect();
-        gfx.scene(size, vp, eye, &Self::light(theme), table, &draws, look, 5.5);
-    }
-
     pub fn table(&self) -> Option<MeshId> {
         self.tools.as_ref().map(|t| t.table)
     }
@@ -2002,9 +1982,6 @@ fn relax(high: &mut [f32]) {
     }
 }
 
-/// Seconds until the screw of the logo touches the table, and until it is in.
-pub const LOGO_LANDS: f32 = 0.55;
-pub const LOGO_DONE: f32 = 1.45;
 
 /// Sends a ray onto the front of a part.
 pub(crate) fn surface(l: &Looks, dir: Vec3, x: f32, y: f32) -> Option<(Vec3, Vec3)> {

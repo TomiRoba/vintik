@@ -139,6 +139,18 @@ pub fn logo(metal: u32, edge: u32, slot: u32) -> Vec<Shape> {
     let tilt = |s: Shape| s.turned(turn[0], turn[1], turn[2]);
     let mut v = vec![
         tilt(rod(0.42, 1.7, STEEL, axis(0.6), Y)),
+    ];
+    v.extend(logo_head(&axis, turn, metal, edge, slot));
+    for i in 0..5 {
+        v.push(tilt(torus(0.46, 0.085, SILVER, axis(0.08 + i as f32 * 0.29), Y)));
+    }
+    v
+}
+
+/// The head alone. `axis` gives points along the screw, which leans by `turn`.
+pub fn logo_head(axis: &dyn Fn(f32) -> V3, turn: V3, metal: u32, edge: u32, slot: u32) -> Vec<Shape> {
+    let tilt = |s: Shape| s.turned(turn[0], turn[1], turn[2]);
+    let mut v = vec![
         tilt(cone(0.45, 1.12, 0.42, metal, axis(1.5), Y)),
         tilt(rod(1.2, 0.2, metal, axis(1.81), Y)),
         tilt(blob(1.12, [1.0, 0.2, 1.0], edge, axis(1.89))),
@@ -153,9 +165,6 @@ pub fn logo(metal: u32, edge: u32, slot: u32) -> Vec<Shape> {
         v.push(block(0.15, 0.06, 0.34, slot, at(right)).turned(turn[0], turn[1], turn[2] + lean));
         v.push(block(0.34, 0.06, 0.15, slot, at(front)).turned(turn[0] - lean, turn[1], turn[2]));
     }
-    for i in 0..5 {
-        v.push(tilt(torus(0.46, 0.085, SILVER, axis(0.08 + i as f32 * 0.29), Y)));
-    }
     v
 }
 
@@ -167,22 +176,9 @@ fn leaning(v: V3, turn: V3) -> V3 {
 }
 
 /// The point at this height on the axis of the leaning screw.
-pub fn logo_axis(y: f32) -> V3 {
+fn logo_axis(y: f32) -> V3 {
     let (a, b) = (13f32.to_radians(), -9f32.to_radians());
     [-a.sin() * y, y * a.cos() * b.cos(), y * b.sin()]
-}
-
-/// How far the screw of the logo turns into the table when the game starts.
-pub const LOGO_DEPTH: f32 = 0.95;
-
-/// The part of the thread that ends up below the table.
-pub fn logo_thread() -> Vec<Shape> {
-    let tilt = |s: Shape| s.turned(-9.0, 0.0, 13.0);
-    let mut v = vec![tilt(rod(0.42, LOGO_DEPTH + 0.1, STEEL, logo_axis(-0.2 - LOGO_DEPTH * 0.5), Y)), tilt(cone(0.05, 0.42, 0.4, STEEL, logo_axis(-0.43 - LOGO_DEPTH), Y))];
-    for i in 1..4 {
-        v.push(tilt(torus(0.46, 0.085, SILVER, logo_axis(0.08 - i as f32 * 0.29), Y)));
-    }
-    v
 }
 
 /// Pulled out tape in loops around the origin, facing +Z.

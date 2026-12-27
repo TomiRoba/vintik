@@ -9,9 +9,16 @@
     <!-- Only turned on by the update-url option of build_apk.py. -->
     <bool name="insecure_updates">false</bool>
     <color name="table">#FFE9BE93</color>
-    <style name="Game" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@color/table</item>
+    <!-- Shown until the first picture, START_LIGHT and START_DARK in core/src/app.rs. -->
+    <color name="start">#FFCB7444</color>
+    <color name="start_night">#FF5D3126</color>
+    <style name="Base" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/start</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="Game" parent="Base" />
+    <style name="GameNight" parent="Base">
+        <item name="android:windowBackground">@color/start_night</item>
     </style>
 </resources>

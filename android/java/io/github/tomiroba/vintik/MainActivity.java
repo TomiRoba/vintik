@@ -17,6 +17,7 @@ public final class MainActivity extends Activity {
     private final Sound sound = new Sound();
     private Voice voice;
     private Updater updater;
+    private Boolean night;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -26,15 +27,27 @@ public final class MainActivity extends Activity {
             w.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
         final SharedPreferences prefs = getSharedPreferences("game", MODE_PRIVATE);
+        final String saved = prefs.getString("save", "");
+        dress(saved);
+        if (Build.VERSION.SDK_INT >= 31) {
+            // The game fades in by itself, from the same colour.
+            getSplashScreen().setOnExitAnimationListener(v -> v.remove());
+        }
         final Calendar today = Calendar.getInstance();
-        Native.create(Locale.getDefault().getLanguage(), prefs.getString("save", ""), (int) System.nanoTime(),
+        Native.create(Locale.getDefault().getLanguage(), saved, (int) System.nanoTime(),
                 today.get(Calendar.MONTH) + 1, today.get(Calendar.DAY_OF_MONTH));
         view = new GameView(this, new GameView.Listener() {
-            @Override public void onSave(String text) { prefs.edit().putString("save", text).apply(); }
+            @Override
+            public void onSave(String text) {
+                prefs.edit().putString("save", text).apply();
+                runOnUiThread(() -> dress(text));
+            }
+
             @Override public void onCheck() { runOnUiThread(() -> updater.start()); }
             @Override public void onSay(String file, float volume) { runOnUiThread(() -> voice.say(file, volume)); }
         });
         voice = new Voice(getAssets(), on -> view.run(() -> Native.speaking(on)));
+        view.cover(getColorOf(night ? R.color.start_night : R.color.start));
         setContentView(view);
         fullscreen();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -70,6 +83,19 @@ public final class MainActivity extends Activity {
             });
             updater.start();
         }
+    }
+
+    /** The next start begins in the colour of the theme chosen in the game. */
+    private void dress(String save) {
+        boolean dark = ("\n" + save).contains("\ndark=1");
+        if (night != null && night == dark) return;
+        night = dark;
+        if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setSplashScreenTheme(dark ? R.style.GameNight : R.style.Game);
+    }
+
+    @SuppressWarnings("deprecation")
+    private int getColorOf(int id) {
+        return getResources().getColor(id);
     }
 
     @SuppressWarnings("deprecation")

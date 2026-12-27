@@ -1,16 +1,15 @@
 //! Screens, menus, settings and saving.
 
 use crate::audio::TRACKS;
-use crate::bench::{upload, Bench, Cue, Note, LOGO_DONE, LOGO_LANDS};
+use crate::bench::{Bench, Cue, Note};
 use crate::canvas::{rect, Canvas, Face, Rect, DARK, LIGHT};
 use crate::faces;
 use crate::hands;
-use crate::kit;
+use crate::intro::{self, Intro};
 use crate::keep::Keep;
-use crate::gfx::{Gfx, MeshId, Pass};
+use crate::gfx::Gfx;
 use crate::lang::{Lang, LANGUAGES};
 use crate::levels;
-use crate::mesh::Mesh;
 use crate::model::{Fault, Kind, Tool};
 use crate::paint;
 use crate::rack;
@@ -27,6 +26,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 const PAPER: u32 = LIGHT.paper;
 const INK: u32 = LIGHT.ink;
 
+/// The table of the logo from far away, for the moment before the first picture. Also in the Android styles.
+const START_LIGHT: u32 = 0xCB7444;
+const START_DARK: u32 = 0x5D3126;
+
 /// Name of the game on the title screen; the Android name is in `android/res/values/config.xml`.
 pub const TITLE: &str = "Vintik";
 
@@ -35,7 +38,7 @@ pub enum Touch { Down, Move, Up, Cancel }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Screen {
-    /// The screw of the logo turns into the table.
+    /// The screw of the logo makes a little machine run.
     Intro,
     Title,
     Talk { outro: bool, line: usize },
@@ -136,9 +139,9 @@ pub struct App {
     /// Seconds without a touch or a movement, and how visible the weather is.
     rest: f32,
     weather: f32,
-    /// Seconds since the logo appeared, and its meshes.
+    /// Seconds since the game started, and what is shown then.
     intro: f32,
-    logo: Vec<(MeshId, Pass)>,
+    logo: Intro,
     faults: Vec<(String, Fault)>,
     /// A repair that was put aside, see `keep_work`.
     work: String,
@@ -181,7 +184,7 @@ impl App {
             curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None, room: Room::default(), wages: (0, 0.0),
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
-            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, logo: vec![], faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
+            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, logo: Intro::default(), faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
         }
     }
 
@@ -205,7 +208,7 @@ impl App {
     pub unsafe fn attach(&mut self, gl: glow::Context) -> Result<(), String> {
         let mut gfx = Gfx::new(gl, self.tier)?;
         self.painted = None;
-        self.logo.clear();
+        self.logo.forget();
         self.room.forget();
         self.bench.attach(&mut gfx);
         self.canvas.forget_glyphs();
@@ -608,19 +611,8 @@ impl App {
         }
         let (old, now) = (self.intro, self.intro + dt);
         self.intro = now;
-        let passed = |t: f32| old < t && now >= t;
-        if passed(LOGO_LANDS) {
-            self.cues.push(Cue::Drop);
-        }
-        for i in 1..6 {
-            if passed(LOGO_LANDS + (LOGO_DONE - LOGO_LANDS) * i as f32 / 6.0) {
-                self.cues.push(Cue::Ratchet(i as f32 / 6.0));
-            }
-        }
-        if passed(LOGO_DONE - 0.08) {
-            self.cues.push(Cue::ScrewIn);
-        }
-        if now > 2.7 && self.curtain.is_none() {
+        intro::cues(old, now, &mut self.cues);
+        if now > intro::END && self.curtain.is_none() {
             self.curtain = Some((0.0, None));
         }
         true
@@ -787,13 +779,9 @@ impl App {
             }
         }
         if self.screen == Screen::Intro {
-            if self.logo.is_empty() {
-                let shapes: Vec<_> = rack::logo(kit::CREAM, kit::WHITE, kit::NAVY).into_iter().chain(rack::logo_thread()).collect();
-                self.logo = upload(&mut gfx, &Mesh::build(&shapes));
-            }
-            Bench::logo(&mut gfx, &self.mood(), &self.logo, self.bench.table(), self.size, self.intro);
+            self.logo.draw(&mut gfx, &self.mood(), self.bench.table(), self.size, self.intro);
         } else {
-            self.logo.drain(..).for_each(|m| gfx.remove(m.0));
+            self.logo.release(&mut gfx);
         }
         if self.screen == Screen::Room {
             let max = self.room.reach(self.canvas.size);
@@ -901,17 +889,22 @@ impl App {
         tap
     }
 
-    /// The name of the game below the screw, one letter after the other.
+    /// The name of the game below the machine, one letter after the other.
     fn intro(&mut self, c: &mut Canvas) {
+        // The window has this colour before the first picture, see config.xml.
+        let cover = 1.0 - self.intro / 0.25;
+        if cover > 0.0 {
+            c.rrect(rect(0.0, 0.0, c.size.x, c.size.y), 0.0, if self.settings.dark { START_DARK } else { START_LIGHT }, cover);
+        }
         let s = c.safe;
         let tall = c.size.y > c.size.x;
         let name = self.lang.t(TITLE).to_string();
         let size = c.fit(Face::Heading, if tall { 76.0 } else { 60.0 }, s.w - 60.0, &name);
         let mut x = (c.size.x - c.width(Face::Heading, size, &name)) * 0.5;
-        let y = c.size.y * if tall { 0.7 } else { 0.9 };
+        let y = c.size.y * if tall { 0.73 } else { 0.94 };
         for (i, ch) in name.chars().enumerate() {
             let ch = ch.to_string();
-            let k = ((self.intro - LOGO_DONE + 0.3 - i as f32 * 0.06) / 0.4).clamp(0.0, 1.0);
+            let k = ((self.intro - intro::DONE - 0.1 - i as f32 * 0.06) / 0.4).clamp(0.0, 1.0);
             // A little too far, then back.
             let rise = 1.0 + 2.7 * (k - 1.0).powi(3) + 1.7 * (k - 1.0).powi(2);
             for (dy, color, a) in [(4.0, INK, 0.35), (2.0, INK, 0.35), (0.0, PAPER, 1.0)] {

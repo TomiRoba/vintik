@@ -145,8 +145,11 @@ def main():
 def play(d, _):
     """The game is a single surface: it is played by position, in dp from the edges."""
     k = d.density
-    d.start()
-    time.sleep(10)
+    # From the touch of the icon to the title.
+    shell(f"am start -n {APP}/.MainActivity")
+    for i in range(8):
+        d.shot(f"0-start-{i}")
+    time.sleep(8)
     d.shot("1-title")
     blank = (d.out / "1-title.png").stat().st_size
     if blank < 60_000:

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Since Android 12 the system shows the icon of every app while it starts. Here the game has its own beginning. -->
+    <style name="Game" parent="Base">
+        <item name="android:windowSplashScreenBackground">@color/start</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nothing</item>
+    </style>
+    <style name="GameNight" parent="Base">
+        <item name="android:windowBackground">@color/start_night</item>
+        <item name="android:windowSplashScreenBackground">@color/start_night</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/nothing</item>
+    </style>
+</resources>
