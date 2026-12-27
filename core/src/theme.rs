@@ -68,6 +68,10 @@ impl Theme {
             accent: blend(self.accent, 0xFFFFFF, 0.12 + (0.5 - rgb(self.accent).dot(vec3(0.3, 0.59, 0.11))).max(0.0) * 1.8), dark: true, ..*self
         }
     }
+    /// The same light on another table.
+    pub fn on(self, table: [u32; 3]) -> Theme {
+        Theme { table, ..self }
+    }
     pub fn table_color(&self) -> u32 {
         self.table[0]
     }
@@ -268,8 +272,8 @@ fn leaves(rng: &mut Rng) -> Vec<f32> {
     mask
 }
 
-/// RGB picture of the table, `TABLE` pixels wide and high.
-pub fn table(t: &Theme, kind: Surface) -> Vec<u8> {
+/// RGB picture of the table, `TABLE` pixels wide and high, with a painting on it if there is one.
+pub fn table(t: &Theme, kind: Surface, art: Option<&[[u8; 4]]>) -> Vec<u8> {
     let mut rng = Rng(9 + kind as u32 * 77);
     let [a, b, c] = t.table.map(rgb);
     let mut px = vec![a; TABLE * TABLE];
@@ -293,6 +297,14 @@ pub fn table(t: &Theme, kind: Surface) -> Vec<u8> {
                     let (tone, joint) = pattern(kind, p);
                     let base = v.lerp(if tone > 0.0 { b } else { c }, (tone.abs() * 0.62).min(0.9));
                     let base = base.lerp(if joint < 0.0 { pale } else { deep }, joint.abs() * 0.72);
+                    let base = match art.map(|a| a[i]) {
+                        // The strokes and the joints of the table stay visible below the paint.
+                        Some([r, g, b, a]) if a > 0 => {
+                            let paint = vec3(r as f32, g as f32, b as f32) / 255.0 * (1.0 + tone * 0.06 - joint.max(0.0) * 0.2 + (noise(vec2(p.x * 1.3, p.y * 6.0)) - 0.5) * 0.12);
+                            base.lerp(paint, a as f32 / 255.0)
+                        }
+                        _ => base,
+                    };
                     let soft = noise(p * 1.6 + 7.0) * 0.16;
                     let light = match t.glow {
                         Glow::Lamp => 1.0 - smooth(1.6, 5.2, vec2(p.x, p.y * 0.85).length() + soft),
@@ -318,6 +330,21 @@ pub fn table(t: &Theme, kind: Surface) -> Vec<u8> {
     bytes(&px)
 }
 
+/// A clean backdrop with three soft circles, each a little darker than the one inside.
+pub fn backdrop([light, deep]: [u32; 2]) -> Vec<u8> {
+    let (light, deep) = (rgb(light), rgb(deep));
+    let px: Vec<Vec3> = (0..TABLE * TABLE)
+        .map(|i| {
+            let p = (vec2((i % TABLE) as f32, (i / TABLE) as f32) / TABLE as f32 * 2.0 - 1.0) * REACH;
+            // The camera looks down at an angle, this makes the circles round on the picture.
+            let d = ((p - vec2(0.0, -0.75)) * vec2(1.0, 0.8)).length();
+            let steps: f32 = [1.75, 2.6, 3.5].into_iter().map(|r| smooth(r - 0.03, r + 0.03, d)).sum();
+            light.lerp(deep, (steps * 0.22 + d * 0.085).min(1.0))
+        })
+        .collect();
+    bytes(&px)
+}
+
 pub const BRUSH: usize = 256;
 
 /// Tileable grey brush strokes which cover every object.
@@ -332,7 +359,7 @@ mod tests {
     #[test]
     fn tables_are_fast_enough() {
         let t = std::time::Instant::now();
-        super::table(&super::THEMES[4], super::Surface::Stones);
+        super::table(&super::THEMES[4], super::Surface::Stones, None);
         println!("{:?}", t.elapsed());
     }
 }

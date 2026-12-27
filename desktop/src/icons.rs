@@ -19,7 +19,7 @@ fn object(id: &str) -> Vec<Part> {
 
 /// Launchers cut the outer third off, so everything keeps to the middle.
 pub fn icon(name: &str) -> Still {
-    let still = |place, look, size, things| Still { place, look, size, things };
+    let still = |place, look, size, things| Still { place, plain: None, look, size, things };
     let one = |id, place, scale, pitch, yaw, look| still(place, look, 2.85, vec![(object(id), put(0.0, 0.0, scale, pitch, yaw, 0.0))]);
     match name {
         "lantern" => one("lantern", (Surface::Planks, 0), 0.98, -24.0, -22.0, (1.25, 0.0)),
@@ -35,6 +35,10 @@ pub fn icon(name: &str) -> Still {
             (vec![body(rack::tool(Tool::Driver).0)], put(-1.0, 1.25, 1.9, 0.0, 135.0, 0.0)),
             (vec![body(rack::logo(CREAM, WHITE, NAVY))], put(-0.5, -0.3, 0.62, 0.0, 0.0, 0.0)),
         ]),
+        "screw" | "teal" | "violet" => {
+            let plain = match name { "teal" => [0x57B8AE, 0x1F6F78], "violet" => [0x8C7BE0, 0x43329A], _ => [0xFF9A6B, 0xD9483F] };
+            Still { plain: Some(plain), ..icon("tiles") }
+        }
         _ => still((Surface::Tiles, 1), (1.32, 0.0), 2.85, vec![(vec![body(rack::logo(CREAM, WHITE, NAVY))], put(0.2, 0.0, 1.0, 0.0, 0.0, 0.0))]),
     }
 }

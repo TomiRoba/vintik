@@ -199,7 +199,7 @@ pub fn dress(px: &mut [u8], s: Season, dark: bool) {
                     let p = (vec2(x as f32, y as f32) / TABLE as f32 * 2.0 - 1.0) * REACH;
                     let far = (p * vec2(0.46, 0.2)).length_squared();
                     if far > 0.55 {
-                        mix(x, y, Vec3::new(0.93, 0.97, 1.0) * light, ((far - 0.55) * 0.45).min(0.55));
+                        mix(x, y, Vec3::new(0.93, 0.97, 1.0) * light, ((far - 0.55) * 0.3).min(0.34));
                     }
                 }
             }

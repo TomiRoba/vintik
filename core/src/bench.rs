@@ -9,6 +9,7 @@ use crate::mesh::{cable, Mesh, Vertex};
 use crate::model::{Alive, Fault, Kind, Level, Tool, Voice, WHOLE};
 use crate::rack::{self, Area};
 use crate::repair::{Action, ItemId, Refusal, Repair, Rng, SlotId};
+use crate::scene::{self, PLACES};
 use crate::theme::{rgb, Theme, REACH};
 use glam::{vec2, vec3, Mat4, Quat, Vec2, Vec3, Vec4};
 use std::f32::consts::{PI, TAU};
@@ -140,6 +141,7 @@ struct Tools {
     rack: Vec<Vec<(MeshId, Pass)>>,
     dish: Vec<(MeshId, Pass)>,
     mug: Vec<(MeshId, Pass)>,
+    decor: [Vec<(MeshId, Pass)>; PLACES],
     carton: Vec<(MeshId, Pass)>,
     napkin: MeshId,
     tape: Vec<(MeshId, Pass)>,
@@ -155,6 +157,8 @@ struct Tools {
 /// Things on a table for a picture: `look` is the height and depth of the middle.
 pub struct Still {
     pub place: (crate::theme::Surface, usize),
+    /// Colours of a smooth backdrop instead of the table, from the light behind the things to the corners.
+    pub plain: Option<[u32; 2]>,
     pub look: (f32, f32),
     pub size: f32,
     pub things: Vec<(Vec<crate::model::Part>, Mat4)>,
@@ -191,6 +195,8 @@ pub struct Bench {
     jolt: f32,
     cloth: Cloth,
     cat: Cat,
+    /// Things that only lie there, and where.
+    decor: [Option<Pose>; PLACES],
     /// Start of a touch that may become a tap on the finished object.
     tap: Option<Vec2>,
     still: f32,
@@ -289,7 +295,7 @@ impl Bench {
             repair, looks, views, tools: None, grab: Grab::None, pointer: Vec2::ZERO, second: None, yaw, pitch, aim: (pitch, yaw), spin: Vec2::ZERO, zoom: 1.0,
             idle_turn: false, tall: true, locked: false, style: rack::Style::default(),
             cam: Camera { vp: Mat4::IDENTITY, inv: Mat4::IDENTITY, eye: Vec3::Y, w: 1.0, h: 1.0 },
-            dist: 10.0, homes, rack, dish: rest, mug: None, carton: None, jolt: 0.0, cloth: Cloth::default(), cat: Cat::default(), tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
+            dist: 10.0, homes, rack, dish: rest, mug: None, carton: None, jolt: 0.0, cloth: Cloth::default(), cat: Cat::default(), decor: Default::default(), tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
             cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None, wet: vec![],
         }
     }
@@ -323,6 +329,7 @@ impl Bench {
             rack: self.rack.iter().map(|t| m(gfx, dressed(rack::tool(t.kind).0))).collect(),
             dish: m(gfx, dressed(rack::dish())),
             mug: m(gfx, rack::mug_of(self.style.mug)),
+            decor: scene::of(self.repair.level.id).map(|s| s.things().map(|t| upload(gfx, &Mesh::detailed(&t, 0.6)))).unwrap_or_default(),
             carton: m(gfx, rack::carton()),
             napkin: gfx.add(&self.cloth.mesh()),
             tape: m(gfx, rack::tape()),
@@ -342,7 +349,7 @@ impl Bench {
         }
         self.cat.release(gfx);
         if let Some(t) = self.tools.take() {
-            for m in t.rack.into_iter().flatten().chain(t.dish).chain(t.mug).chain(t.carton).chain(t.tape).chain(t.drop) {
+            for m in t.rack.into_iter().flatten().chain(t.dish).chain(t.mug).chain(t.decor.into_iter().flatten()).chain(t.carton).chain(t.tape).chain(t.drop) {
                 gfx.remove(m.0);
             }
             for m in [t.dirt, t.seam, t.table, t.napkin].into_iter().chain(t.cable).chain(t.hands.into_iter().map(|h| h.mesh)) {
@@ -427,6 +434,20 @@ impl Bench {
             };
             t.pose = t.home;
         }
+
+        // Behind the object and half off the screen beside it, so nobody takes these things for parts.
+        let (spots, k) = if tall {
+            ([(-0.66, 0.62), (-0.1, 0.66), (-1.0, 0.33), (1.0, 0.3), (-1.0, -0.06), (1.0, -0.02)], 0.4 / u.x)
+        } else {
+            ([(-0.35, 0.52), (0.26, 0.7), (-0.36, 0.0), (0.0, 0.0), (-0.3, -0.72), (0.0, 0.0)], 0.32 / u.y)
+        };
+        let taken = self.mug.is_some() && self.style.mug > 0;
+        self.decor = std::array::from_fn(|i| {
+            // The title is behind the object there, and a mug from the shop has its place too.
+            // Wide screens have the parts on the right.
+            let free = !(self.idle_turn && i < 2 || !tall && (i == 3 || i == 5) || taken && tall && i == 0 && scrap);
+            free.then(|| Pose { pos: at(spots[i].into(), 0.0), rot: Quat::IDENTITY, scale: k })
+        });
 
         self.cat.lie(self.cat_place(tall, u).map(|(n, k)| Mat4::from_scale_rotation_translation(Vec3::splat(k), Quat::from_rotation_y(0.12), at(n, 0.0))));
 
@@ -1744,6 +1765,15 @@ impl Bench {
                 for (mesh, tool) in t.rack.iter().zip(&self.rack) {
                     if tool.kind == Tool::Napkin { lay(&[(t.napkin, Pass::Solid)], &tool.pose) } else { lay(mesh, &tool.pose) }
                 }
+            }
+            for (mesh, p) in t.decor.iter().zip(&self.decor) {
+                let Some(p) = p else { continue };
+                draws.extend(mesh.iter().map(|&(id, pass)| {
+                    let mut d = Draw::new(id, p.matrix(), pass);
+                    // Candles burn.
+                    d.glow = if pass == Pass::Lit { 0.9 + 0.1 * (self.time * 9.0).sin() } else { 0.0 };
+                    d
+                }));
             }
             self.cat.draws(&mut draws);
             let cables = self.repair.level.parts.iter().enumerate().filter_map(|(i, p)| Some((i, p.cable?)));

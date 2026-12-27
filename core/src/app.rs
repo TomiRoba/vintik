@@ -15,6 +15,7 @@ use crate::paint;
 use crate::rack;
 use crate::repair::{effort, random_faults, Action, Rng};
 use crate::room::{self, Room};
+use crate::scene::{self, Scene};
 use crate::season::{self, Season};
 use crate::secrets;
 use crate::story::{self, Who, CHAPTERS};
@@ -134,7 +135,7 @@ pub struct App {
     awake: f32,
     slider: Option<u32>,
     /// What the table shows at the moment.
-    painted: Option<(usize, Surface, bool)>,
+    painted: Option<(usize, Surface, bool, &'static str)>,
     season: Option<Season>,
     /// Seconds without a touch or a movement, and how visible the weather is.
     rest: f32,
@@ -380,17 +381,26 @@ impl App {
         (self.settings.mood.unwrap_or(mood), surface)
     }
 
+    /// What surrounds the object on the bench.
+    fn scene(&self) -> Option<Scene> {
+        if self.screen == Screen::Intro { None } else { scene::of(self.bench.repair.level.id) }
+    }
+
     fn mood(&self) -> theme::Theme {
-        let t = THEMES[self.place().0];
+        let mut t = THEMES[self.place().0];
+        if let Some(table) = self.scene().and_then(|s| s.table).filter(|_| self.settings.mood.is_none()) {
+            t = t.on(table);
+        }
         if self.settings.dark { t.night() } else { t }
     }
 
     fn paint(&mut self) {
         let (t, surface) = self.place();
-        let (now, mood) = (Some((t, surface, self.settings.dark)), self.mood());
+        let (now, mood) = (Some((t, surface, self.settings.dark, if self.screen == Screen::Intro { "" } else { self.bench.repair.level.id })), self.mood());
         if self.painted != now {
+            let art = self.scene().map(|s| s.picture());
             if let Some(g) = &mut self.gfx {
-                let mut px = theme::table(&mood, surface);
+                let mut px = theme::table(&mood, surface, art.as_deref());
                 if let Some(s) = self.season.filter(|_| self.screen != Screen::Intro) {
                     season::dress(&mut px, s, self.settings.dark);
                 }
@@ -1620,7 +1630,7 @@ impl App {
     pub fn draw_icon(&mut self, still: crate::bench::Still) {
         let Some(mut gfx) = self.gfx.take() else { return };
         let theme = &THEMES[still.place.1];
-        gfx.paint_table(&theme::table(theme, still.place.0));
+        gfx.paint_table(&still.plain.map_or_else(|| theme::table(theme, still.place.0, None), theme::backdrop));
         self.bench.scene(&still, &mut gfx, theme, self.size);
         self.gfx = Some(gfx);
     }

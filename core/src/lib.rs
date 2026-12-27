@@ -20,6 +20,7 @@ pub mod paint;
 pub mod rack;
 pub mod repair;
 pub mod room;
+pub mod scene;
 pub mod season;
 pub mod secrets;
 pub mod story;
