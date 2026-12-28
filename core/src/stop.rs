@@ -8,12 +8,12 @@ use crate::keep::Keep;
 use crate::kit::*;
 use crate::levels;
 use crate::mesh::Mesh;
-use crate::people::{Figure, Pose};
+use crate::people::{Figure, Pose, HEAD};
 use crate::places;
 use crate::road::{daylight, dusk, Sky};
 use crate::room::Thing;
 use crate::story::{Who, CHAPTERS};
-use glam::{vec3, Mat4, Vec3};
+use glam::{vec2, vec3, Mat4, Vec2, Vec3};
 
 /// Seconds after which the customer stands at the counter and has put the thing onto it.
 const HERE: f32 = 1.25;
@@ -39,6 +39,8 @@ pub struct Stop {
     /// Who is speaking, the name of the line, its length, and for how long it goes on already.
     line: Option<(Who, String, f32, f32)>,
     acts: Vec<Act>,
+    /// Where everybody is on the screen, in pixels: above the head, and beside the cheek.
+    heads: Vec<(Who, [Vec2; 2])>,
     guests: Vec<(Who, Figure)>,
     thing: Option<Thing>,
     van: Vec<(MeshId, Pass)>,
@@ -144,6 +146,17 @@ impl Stop {
         if self.line.as_ref().is_none_or(|l| l.1 != id) {
             self.line = Some((who, id, acting::seconds(text), 0.0));
         }
+    }
+
+    /// Where the words of somebody come from, see `heads`.
+    pub fn head(&self, who: Who) -> Option<[Vec2; 2]> {
+        let [top, cheek] = self.heads.iter().find(|h| h.0 == who)?.1;
+        Some([top, cheek])
+    }
+
+    /// Whether more than one customer is here.
+    pub fn crowd(&self) -> bool {
+        self.heads.len() > 1
     }
 
     /// Whether a line is still being spoken.
@@ -273,6 +286,7 @@ impl Stop {
         // They wave first and then walk away.
         let away = smooth((done - 1.1) / 1.6);
         let mut owner = Vec3::ZERO;
+        self.heads.clear();
         for (i, (who, f)) in self.guests.iter().enumerate() {
             let x = match n { 1 => -0.5, 2 => [-0.85, 0.35][i], _ => (i as f32 - (n as f32 - 1.0) * 0.5) * if n > 3 { 0.78 } else { 1.0 } };
             let late = i as f32 * 0.12;
@@ -292,6 +306,8 @@ impl Stop {
                 act: self.acts.get(i).copied().unwrap_or_default(),
                 joy: if self.outro && done < 0.0 && self.line.is_none() { 1.0 } else { 0.0 },
             };
+            let pixel = |p: Vec3| { let q = vp.project_point3(p); vec2((q.x * 0.5 + 0.5) * size.0 as f32, (0.5 - q.y * 0.5) * size.1 as f32) };
+            self.heads.push((*who, [pixel(at + Vec3::Y * (HEAD + 0.5) * k), pixel(at + vec3(-0.42, HEAD - 0.08, 0.0) * k)]));
             if i == 0 {
                 owner = at + vec3(0.0, 1.0 * k * 0.66, 0.5);
             }

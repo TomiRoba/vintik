@@ -142,6 +142,16 @@ def main():
     print("Everything works, version", d.version())
 
 
+def to_title(d):
+    """Skips the film and leaves the first customer."""
+    d.tap(d.w - 34 * d.density, d.h * .06)
+    time.sleep(12)
+    d.shot("1-customer")
+    shell("input keyevent 4")
+    time.sleep(8)
+    d.shot("1-title")
+
+
 def play(d, _):
     """The game is a single surface: it is played by position, in dp from the edges."""
     k = d.density
@@ -156,25 +166,21 @@ def play(d, _):
     for i in range(4):
         time.sleep(3)
         d.shot(f"1-film-{i}")
-    d.tap(d.w - 34 * k, d.h * .06)
-    time.sleep(4)
-    d.shot("1-customer")
-    shell("input keyevent 4")
-    time.sleep(3)
-    d.shot("1-title")
+    to_title(d)
     blank = (d.out / "1-title.png").stat().st_size
     if blank < 60_000:
         sys.exit(f"The title screen looks empty, {blank} bytes")
     # Start the story, skip the talk, ask for a hint.
     d.tap(d.w * .5, d.h - 118 * k)
-    time.sleep(4)
+    # The emulator draws slowly, and the customer has to walk up and put the lantern down.
+    time.sleep(16)
     d.shot("2-talk")
     # The note, and its button.
     d.tap(d.w - 34 * k, d.h * .06)
-    time.sleep(3)
+    time.sleep(10)
     d.shot("2-note")
     d.tap(d.w * .5, d.h - 55 * k)
-    time.sleep(3)
+    time.sleep(10)
     d.shot("3-work")
     d.tap(d.w * .5, d.h * .45)
     time.sleep(1)
@@ -227,11 +233,15 @@ def update(d, new):
     d.shot("10-updated")
     # The settings have a button that looks for updates.
     k = d.density
+    d.tap(d.w * .5, d.h - 47 * k)
+    time.sleep(5)
+    to_title(d)
     d.tap(d.w - 50 * k, d.h - 56 * k)
-    time.sleep(2)
+    time.sleep(4)
+    d.shot("10-settings")
     before = len(asked)
     d.tap(d.w * .5, d.h * .5 + 239 * k)
-    time.sleep(3)
+    time.sleep(5)
     d.shot("11-checked")
     if len(asked) != before + 1 or before < 2:
         sys.exit("The button did not look for updates")

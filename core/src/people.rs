@@ -225,7 +225,7 @@ impl Figure {
         for (i, side) in [-1.0f32, 1.0].into_iter().enumerate() {
             // Worried brows rise in the middle.
             let worry = (-a.brows).max(0.0) * if a.mood < -0.5 { 1.0 } else { -0.8 };
-            put(&self.brows[i], on(side * 0.125, self.brow + a.brows.max(0.0) * if self.brow < 0.12 { 0.03 } else { 0.045 }, 0.318 - a.brows.max(0.0) * 0.012) * Mat4::from_rotation_z(-side * worry * 0.42));
+            put(&self.brows[i], on(side * 0.125, self.brow + a.brows.max(0.0) * if self.brow < 0.12 { 0.03 } else { 0.045 }, 0.317 - a.brows.max(0.0) * 0.012) * Mat4::from_rotation_z(-side * worry * 0.42));
         }
         let open = (a.open + p.talk * crate::acting::mouth(p.time + self.beat)).min(1.0);
         if open > 0.12 {

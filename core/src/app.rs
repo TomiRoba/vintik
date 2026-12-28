@@ -183,6 +183,8 @@ pub struct App {
     hero: (f32, f32),
     /// The first line waits until the customer is there.
     unsaid: bool,
+    /// Seconds since the words of this line began to appear.
+    said: f32,
     /// Seconds since the screen was opened: things on it appear one after another.
     since: f32,
     faults: Vec<(String, Fault)>,
@@ -227,7 +229,7 @@ impl App {
             curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None, room: Room::default(), wages: (0, 0.0),
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
-            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, stage: Stage::Admire, seal: Seal::default(), logo: Intro::default(), road: Road::default(), stop: Stop::default(), ride: 0.0, seen: num("road", 0.0) > 0.0, after: Next::Title, hero: (0.0, 0.0), unsaid: false, since: 9.0, faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
+            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, stage: Stage::Admire, seal: Seal::default(), logo: Intro::default(), road: Road::default(), stop: Stop::default(), ride: 0.0, seen: num("road", 0.0) > 0.0, after: Next::Title, hero: (0.0, 0.0), unsaid: false, said: 0.0, since: 9.0, faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
         }
     }
 
@@ -702,6 +704,7 @@ impl App {
         let mut busy = step(&mut self.sheet_k, f32::from(self.sheet.is_some()), 5.0) | self.canvas.tick(dt);
         busy |= self.since < 1.2;
         self.since += dt;
+        self.said += dt;
         if self.sheet == Some(Sheet::Win) && self.wages.1 < 1.5 {
             self.wages.1 += dt;
             busy = true;
@@ -735,7 +738,10 @@ impl App {
 
     fn turn_to(&mut self, screen: Screen) {
         match screen {
-            Screen::Talk { outro: true, .. } => if let Mode::Story(c) = self.mode { self.stop.enter(c, true) },
+            Screen::Talk { outro: true, .. } => if let Mode::Story(c) = self.mode {
+                self.stop.enter(c, true);
+                self.said = 0.0;
+            },
             Screen::Work => self.bench.locked = false,
             Screen::Room => {
                 self.scroll = (0.0, 0.0);
@@ -769,8 +775,9 @@ impl App {
                     self.speak(c, false, 0);
                 }
                 if !was && self.stop.ready() {
-                    // Now the card with the words appears.
+                    // Now the first words appear.
                     self.screen_k = 0.0;
+                    self.said = 0.0;
                 }
                 let lines = if outro { CHAPTERS[c].outro } else { CHAPTERS[c].intro };
                 if self.sheet.is_none() {
@@ -778,7 +785,7 @@ impl App {
                         self.stop.say(*who, story::line_id(&CHAPTERS[c], outro, line, None), text);
                     }
                 }
-                !self.stop.ready() || self.since < 3.0 || self.stop.speaking()
+                !self.stop.ready() || self.said < 3.0 || self.stop.speaking()
             }
             Screen::Note => {
                 self.stop.update(dt, &mut self.cues);
@@ -1267,10 +1274,11 @@ impl App {
         if !self.stop.ready() {
             // A tap brings the customer to the window at once.
             if self.icon(c, 10, vec2(s.x + s.w - 34.0, s.y + 38.0), Icon::Skip) {
-                self.to_note();
+                self.read_note();
             } else if c.press(11, rect(0.0, 0.0, c.size.x, c.size.y)).0 {
                 self.stop.hurry();
                 self.screen_k = 0.0;
+                self.said = 0.0;
             }
             return;
         }
@@ -1282,12 +1290,9 @@ impl App {
             c.alpha = k;
             let head = format!("{} · {}", self.lang.with("Chapter {}", &(ch + 1).to_string()), self.lang.t(chapter.place));
             let title = self.lang.t(chapter.title);
-            // Beside the skip button, or below it when the title needs the whole width.
-            let (narrow, full) = (s.w - 190.0, s.w - 76.0);
-            let below = !beside && c.width(Face::Heading, 24.0, title) > narrow;
-            let size = c.fit(Face::Heading, 32.0, if beside { w - 52.0 } else if below { full } else { narrow }, title);
+            let size = c.fit(Face::Heading, 32.0, if beside { w - 52.0 } else { s.w - 76.0 }, title);
             let card = c.width(Face::Heading, size, title).max(c.width(Face::Body, 13.0, &head)) + 52.0;
-            let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, s.y + if beside { 8.0 } else if below { 72.0 } else { 18.0 }, card, 78.0);
+            let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, if beside { s.y + 8.0 } else { s.y + s.h - 100.0 }, card, 78.0);
             c.shadow(r, 20.0, 12.0, 0.2);
             c.rrect(r, 20.0, c.look.paper, 1.0);
             c.text(Face::Body, 13.0, r.center().x, r.y + 25.0, 0.5, &head, c.look.soft, 1.0);
@@ -1295,49 +1300,93 @@ impl App {
         }
         c.alpha = 1.0;
         let text = self.lang.t(text);
-        // Beside the window there is only room for a small portrait above the words.
-        let side = if beside { -6.0 } else { 92.0 };
-        let top = if beside { 18.0 } else { 0.0 };
-        let body = c.wrap(Face::Body, 17.0, w - side - 34.0, text).len() as f32 * 17.0 * 1.36;
-        let h = (body + 74.0 + top).max(132.0);
-        let rise = if line == 0 { (1.0 - spring(self.screen_k)) * 90.0 } else { 0.0 };
-        let r = rect(left, s.y + s.h - h - 14.0 + rise, w, h);
-        c.shadow(r, 26.0, 16.0, 0.28);
-        c.rrect(r, 26.0, c.look.paper, 1.0);
-        let pop = if line == 0 { 1.0 } else { 1.0 + 0.05 * (1.0 - k) };
-        let (face, radius) = if beside { (vec2(r.x + 38.0, r.y + 32.0), 21.0) } else { (vec2(r.x + 14.0 + side * 0.5, r.y + r.h * 0.5), side * 0.5) };
-        faces::draw(c, who, face, radius * pop, self.settings.woman, self.time);
-        let name = self.lang.t(who.name());
-        let size = c.fit(Face::Bold, 14.0, w - 130.0, name);
-        c.text(Face::Bold, size, if beside { r.x + 70.0 } else { r.x + side + 26.0 }, r.y + 30.0 + top * 0.4, 0.0, name, self.accent(), 1.0);
-        c.alpha = 0.25 + 0.75 * k;
-        c.paragraph(Face::Body, 17.0, rect(r.x + side + 26.0, r.y + 36.0 + top, w - side - 34.0, 0.0), 0.0, text, c.look.ink, 1.0);
-        c.alpha = 1.0;
-        for i in 0..lines.len() {
-            c.circle(vec2(r.x + r.w - 20.0 - (lines.len() - 1 - i) as f32 * 11.0, r.y + r.h - 16.0), if i == line { 3.6 } else { 2.6 }, if i == line { self.accent() } else { c.look.line }, 1.0);
+        // Above a crowd there is more room to the sides than up.
+        let title = left + w;
+        let w = if beside && self.stop.crowd() && who != Who::You { w * 1.3 } else { w };
+        let words = c.wrap(Face::Body, 17.0, w - 44.0, text);
+        let h = words.len() as f32 * 17.0 * 1.36 + 58.0;
+        // It pops out of the mouth of whoever speaks. The hero stands on this side of the counter.
+        let head = self.stop.head(who).map(|h| h.map(|p| p / c.s));
+        let grow = spring(self.said / 0.32).max(0.02);
+        let (r, tip, base) = match head {
+            Some([_, cheek]) if beside && !self.stop.crowd() => {
+                // Close to the window, so that the tail stays short.
+                let near = (cheek.x - w - 46.0).min(c.size.x * 0.5 - w - 20.0).max(left);
+                let r = rect(near, (cheek.y - h * 0.5).clamp(s.y + if line == 0 && !outro { 94.0 } else { 14.0 }, (s.y + s.h - h - 14.0).max(s.y + 14.0)), w, h);
+                (r, cheek, vec2(r.x + r.w, cheek.y.clamp(r.y + 40.0, r.y + r.h - 30.0)))
+            }
+            Some([top, _]) => {
+                // In a crowd the tail must not cross other faces, so the bubble stays above.
+                let (x, y) = if beside { ((top.x - w * 0.5).max(title + 10.0).min(s.x + s.w - w - 80.0), 8.0) } else { (left, 70.0) };
+                let r = rect(x, (top.y - 20.0 - h).max(s.y + y), w, h);
+                (r, vec2(top.x, top.y.max(r.y + r.h + 14.0)), vec2(top.x.clamp(r.x + 50.0, r.x + r.w - 50.0), r.y + r.h))
+            }
+            None => {
+                let face = vec2(left + 46.0, s.y + s.h - 46.0);
+                let r = rect(left, face.y - 56.0 - h, w, h);
+                (r, face - vec2(-8.0, 38.0), vec2(face.x + 26.0, r.y + r.h))
+            }
+        };
+        if head.is_none() {
+            faces::draw(c, who, vec2(left + 46.0, s.y + s.h - 46.0), 36.0 * grow.min(1.05), self.settings.woman, self.time);
         }
+        let old = c.scale(grow, tip);
+        c.shadow(r, 26.0, 14.0, 0.26);
+        // The tail is wide at the bubble and bends a little on its way.
+        let side = (tip - base).perp().normalize_or(Vec2::X) * 15.0;
+        let mid = base.lerp(tip, 0.55) + side * 0.22;
+        let inside = (base - tip).normalize_or(Vec2::Y) * 6.0;
+        for p in [[base + inside + side, base + inside - side, mid - side * 0.42, mid + side * 0.42], [mid + side * 0.42, mid - side * 0.42, tip, tip + side * 0.04]] {
+            let area: f32 = (0..4).map(|i| p[i].perp_dot(p[(i + 1) % 4])).sum();
+            let p: Vec<Vec2> = if area < 0.0 { p.into_iter().rev().collect() } else { p.into() };
+            c.poly(&p, c.look.paper, 1.0);
+        }
+        c.rrect(r, 26.0, c.look.paper, 1.0);
+        let name = self.lang.t(who.name());
+        let size = c.fit(Face::Bold, 14.0, w - 44.0, name);
+        c.text(Face::Bold, size, r.x + 22.0, r.y + 27.0, 0.0, name, self.accent(), 1.0);
+        // Word after word, about as fast as one reads.
+        let mut n = 0;
+        for (row, words) in words.iter().enumerate() {
+            let mut x = r.x + 22.0;
+            for word in words.split(' ') {
+                let k = ((self.said - 0.15 - n as f32 * WORD) / 0.18).clamp(0.0, 1.0);
+                c.text(Face::Body, 17.0, x, r.y + 51.0 + row as f32 * 17.0 * 1.36 + (1.0 - ease(k)) * 5.0, 0.0, word, c.look.ink, k);
+                x += c.width(Face::Body, 17.0, word) + c.width(Face::Body, 17.0, " ");
+                n += 1;
+            }
+        }
+        let complete = 0.33 + n as f32 * WORD;
+        for i in 0..lines.len() {
+            c.circle(vec2(r.x + r.w - 20.0 - (lines.len() - 1 - i) as f32 * 11.0, r.y + 22.0), if i == line { 3.6 } else { 2.6 }, if i == line { self.accent() } else { c.look.line }, 1.0);
+        }
+        c.zoom = old;
         let skip = vec2(s.x + s.w - 34.0, s.y + 38.0);
         let skipped = self.icon(c, 10, skip, Icon::Skip);
-        if skipped || (c.press(11, rect(0.0, 0.0, c.size.x, c.size.y)).0 && self.screen_k > 0.4) {
+        let tap = c.press(11, rect(0.0, 0.0, c.size.x, c.size.y)).0;
+        if tap && !skipped && self.said < complete {
+            // The first tap shows the whole text.
+            self.said = complete;
+        } else if skipped || tap {
             if !skipped {
                 self.cues.push(Cue::Tap);
             }
             if line + 1 < lines.len() && !skipped {
                 self.screen = Screen::Talk { outro, line: line + 1 };
-                self.screen_k = 0.35;
+                self.said = 0.0;
                 self.speak(ch, outro, line + 1);
             } else if outro {
                 self.hush();
                 self.stop.take();
                 self.sheet = Some(Sheet::Win);
             } else {
-                self.to_note();
+                self.read_note();
             }
         }
     }
 
     /// The thing goes to the shelf.
-    fn to_note(&mut self) {
+    fn read_note(&mut self) {
         self.hush();
         self.unsaid = false;
         self.stop.hurry();
@@ -2243,6 +2292,7 @@ impl App {
     pub fn next_line(&mut self) {
         if let Screen::Talk { outro, line } = self.screen {
             self.screen = Screen::Talk { outro, line: line + 1 };
+            self.said = 0.0;
         }
     }
 
@@ -2319,7 +2369,7 @@ impl App {
 
     /// The note, in the van or on top of the work.
     pub fn open_note(&mut self) {
-        if self.screen == Screen::Work { self.sheet = Some(Sheet::Note) } else { self.to_note() }
+        if self.screen == Screen::Work { self.sheet = Some(Sheet::Note) } else { self.read_note() }
     }
 
     /// Goes straight to the bench, without the conversation.
@@ -2368,6 +2418,9 @@ fn wide_button(c: &Canvas) -> Rect {
 pub(crate) fn ease(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
+
+/// Seconds between two words of a conversation.
+const WORD: f32 = 0.055;
 
 /// Goes a little too far, then back.
 pub(crate) fn spring(k: f32) -> f32 {

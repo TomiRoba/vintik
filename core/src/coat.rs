@@ -53,7 +53,7 @@ fn color(c: [u8; 4]) -> Vec3 {
 
 /// Splits long edges until all of them are shorter than `limit`.
 fn finer(from: &[Vertex], limit: f32) -> Vec<Vertex> {
-    let mut todo: Vec<[Vertex; 3]> = from.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+    let mut todo: Vec<[Vertex; 3]> = from.as_chunks::<3>().0.to_vec();
     let mut out = vec![];
     while let Some(t) = todo.pop() {
         let long = |i: usize| Vec3::from(t[i].pos).distance_squared(t[(i + 1) % 3].pos.into());
@@ -114,7 +114,7 @@ impl Coat {
             let first: Vec<Vec3> = points.iter().map(|v| color(v.col)).collect();
             let k = 3.6 / size;
             let dull = points.iter().zip(&paint).zip(&first).map(|((v, on), c)| if *on { worn(*c, (Vec3::from(v.pos) + at) * k) } else { *c }).collect();
-            let area: Vec<f32> = points.chunks_exact(3).flat_map(|t| {
+            let area: Vec<f32> = points.as_chunks::<3>().0.iter().flat_map(|t| {
                 let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(t[i].pos));
                 [(b - a).cross(c - a).length() / 6.0; 3]
             }).collect();
@@ -142,7 +142,7 @@ impl Coat {
     }
 
     pub fn recolour(&mut self, plain: &Level, look: Option<u32>) {
-        let long = self.layers.iter().flat_map(|l| l.points.chunks_exact(3)).flat_map(|t| [0, 1, 2].map(|i| Vec3::from(t[i].pos).distance(t[(i + 1) % 3].pos.into()))).fold(0.0, f32::max);
+        let long = self.layers.iter().flat_map(|l| l.points.as_chunks::<3>().0).flat_map(|t| [0, 1, 2].map(|i| Vec3::from(t[i].pos).distance(t[(i + 1) % 3].pos.into()))).fold(0.0, f32::max);
         // The same grid as before: the number of points tells.
         let mut limit = plain.size * 0.075;
         while limit < long {
@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn small_triangles_cover_the_same_surface() {
         let m = Mesh::build(&[block(1.0, 2.0, 0.5, kit::TEAL, kit::O)]).solid;
-        let area = |v: &[Vertex]| v.chunks_exact(3).map(|t| (Vec3::from(t[1].pos) - Vec3::from(t[0].pos)).cross(Vec3::from(t[2].pos) - Vec3::from(t[0].pos)).length()).sum::<f32>();
+        let area = |v: &[Vertex]| v.as_chunks::<3>().0.iter().map(|t| (Vec3::from(t[1].pos) - Vec3::from(t[0].pos)).cross(Vec3::from(t[2].pos) - Vec3::from(t[0].pos)).length()).sum::<f32>();
         let f = finer(&m, 0.2);
         assert!(f.len() > m.len() && (area(&f) - area(&m)).abs() < 1e-3);
     }
