@@ -1,11 +1,11 @@
 //! Every text needs a translation in every language.
 
 use repair_core::lang::{Lang, LANGUAGES};
-use repair_core::{app, audio, cat, hands, levels, note, paint, road, room, season, secrets, story, theme};
+use repair_core::{app, audio, cat, ear, gifts, hands, levels, note, paint, road, room, season, secrets, story, theme};
 
 #[test]
 fn everything_is_translated() {
-    let mut all: Vec<&str> = [app::TEXTS, cat::TEXTS, hands::TEXTS, note::TEXTS, paint::TEXTS, road::TEXTS, room::TEXTS, season::TEXTS, secrets::TEXTS].concat();
+    let mut all: Vec<&str> = [app::TEXTS, cat::TEXTS, ear::TEXTS, gifts::TEXTS, hands::TEXTS, note::TEXTS, paint::TEXTS, road::TEXTS, room::TEXTS, season::TEXTS, secrets::TEXTS].concat();
     all.extend(app::PEOPLE.iter().map(|w| w.name()));
     all.extend(theme::THEMES.iter().map(|t| t.name));
     all.extend(audio::TRACKS.iter().map(|t| t.name));
@@ -16,6 +16,12 @@ fn everything_is_translated() {
         all.extend(c.intro.iter().chain(c.outro).map(|l| l.1));
         assert!(levels::index(c.level).is_some(), "chapter {} has no level", c.title);
     }
+    for v in story::VISITS {
+        all.push(v.talk.title);
+        all.extend(v.talk.intro.iter().chain(v.talk.outro).map(|l| l.1).filter(|t| !t.is_empty()).chain(v.memory.into_iter().flatten()));
+    }
+    all.extend(story::LETTERS.iter().map(|l| l.text));
+    all.extend(paint::COLORS.iter().map(|c| paint::colour_name(*c).expect("name of the colour")));
     for l in levels::ALL {
         let l = l();
         all.push(l.name);

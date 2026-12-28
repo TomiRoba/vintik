@@ -33,6 +33,9 @@ pub fn of(id: &str) -> Option<Scene> {
         "projector" => s(Some([0x7A4468, 0x98587E, 0x4E2C52]), carpet, cinema),
         "snowglobe" => s(None, pond, presents),
         "nutcracker" => s(Some([0x4F8A70, 0x74A886, 0x2F6458]), ballroom, feast),
+        "headlamp" => s(Some([0x55648C, 0x7283AC, 0x39456A]), night_road, night_drive),
+        "stove" => s(Some([0xB9CAD8, 0xD8E4EA, 0x8DA4BC]), snowflakes, tea_time),
+        "wheel" => s(Some([0xDDB27C, 0xF0CF9A, 0xB88758]), desert, roadside),
         _ => None,
     }
 }
@@ -641,6 +644,75 @@ fn ballroom(a: &mut Art<'_>) {
     a.disc(m, 0.36, cream, 0.95);
 }
 
+fn night_road(a: &mut Art<'_>) {
+    // The way ahead in the light of one lamp, between hills and stars.
+    let way = curve(&[(-3.4, 6.5), (-1.6, 3.2), (0.2, 0.6), (0.3, -1.6), (-1.2, -3.6), (-0.4, -6.5)]);
+    a.line(&way, 3.4, 0x2C3452, 0.75);
+    for side in [-1.0, 1.0] {
+        let edge: Vec<Vec2> = way.windows(2).map(|s| s[0] + (s[1] - s[0]).perp().normalize_or_zero() * 1.5 * side).collect();
+        a.line(&edge, 0.09, 0xF6E7C8, 0.8);
+    }
+    a.dashes(&way, 0.13, 0.55, 0.45, 0xF4D27A, 0.95);
+    a.oval(vec2(0.1, 0.4), vec2(2.3, 1.7), 0.2, 0xFFE9A8, 0.35);
+    a.oval(vec2(0.1, 0.4), vec2(1.7, 1.2), 0.2, 0xFFF3CF, 0.4);
+    for i in 0..60 {
+        let p = vec2(-8.0 + 16.0 * chance(i, 3), -7.0 + 14.0 * chance(i, 4));
+        if way.iter().all(|w| w.distance(p) > 2.1) {
+            a.star(p, (0.1 + 0.14 * chance(i, 5), 0.045), 4, 0.0, 0xFFF3CF, 0.85);
+        }
+    }
+    for (x, y) in [(3.2, 1.6), (-3.1, -2.2), (3.4, -3.4), (-4.2, 1.0)] {
+        a.star(vec2(x, y), (0.62, 0.32), 3, -PI / 2.0, 0x4F7F78, 0.95);
+        a.star(vec2(x, y - 0.4), (0.48, 0.25), 3, -PI / 2.0, 0x639A8C, 0.95);
+    }
+}
+
+fn snowflakes(a: &mut Art<'_>) {
+    // A warm knitted blanket against the cold.
+    a.slab(vec2(0.0, -0.4), vec2(5.6, 5.2), 0.35, -0.05, 0xB5483F, 0.92);
+    a.slab(vec2(0.0, -0.4), vec2(5.2, 4.8), 0.25, -0.05, 0xF6E7C8, 0.95);
+    a.slab(vec2(0.0, -0.4), vec2(4.9, 4.5), 0.2, -0.05, 0xC9554A, 0.95);
+    let flake = |a: &mut Art<'_>, c: Vec2, r: f32, color: u32| for i in 0..6 {
+        let d = Vec2::from_angle(i as f32 * TAU / 6.0 + 0.26);
+        a.line(&[c, c + d * r], r * 0.13, color, 0.9);
+        for s in [-0.6, 0.6] {
+            a.line(&[c + d * r * 0.58, c + d * r * 0.58 + d.rotate(Vec2::from_angle(s)) * r * 0.34], r * 0.11, color, 0.9);
+        }
+    };
+    for (i, (x, y)) in [(-1.6, -1.8), (0.0, -2.1), (1.6, -1.7), (-1.8, 0.0), (1.8, 0.2), (-1.5, 1.4), (0.1, 1.5), (1.6, 1.5)].into_iter().enumerate() {
+        flake(a, vec2(x, y), 0.5 + 0.12 * (i % 2) as f32, 0xFFF8EA);
+    }
+    for i in 0..34 {
+        let p = vec2(-7.0 + 14.0 * chance(i, 6), -6.5 + 13.0 * chance(i, 7));
+        if p.x.abs() > 3.1 || (p.y + 0.4).abs() > 2.9 {
+            flake(a, p, 0.16 + 0.2 * chance(i, 8), 0xFFFFFF);
+        }
+    }
+}
+
+fn desert(a: &mut Art<'_>) {
+    // The tracks of one very round and one rather flat wheel, and the sun.
+    a.disc(vec2(2.2, -3.0), 1.0, 0xF08A5A, 0.8);
+    a.ring(vec2(2.2, -3.0), 1.3, 0.12, 0xF4B27A, 0.7);
+    for (i, y) in [-1.9, 0.2, 2.3].into_iter().enumerate() {
+        let dune = curve(&[(-9.0, y), (-4.0, y - 0.7), (0.0, y + 0.2), (4.0, y - 0.6), (9.0, y + 0.1)]);
+        a.line(&dune, 0.3, if i % 2 == 0 { 0xC98F58 } else { 0xF6DDAE }, 0.55);
+    }
+    for side in [-0.55, 0.55] {
+        let track = curve(&[(-5.0 + side, 6.5), (-2.4 + side, 2.6), (-0.6 + side, 0.0), (0.6 + side, -2.2), (0.2 + side, -6.5)]);
+        a.line(&track, 0.46, 0xA87446, 0.6);
+        a.dashes(&track, 0.4, 0.09, 0.13, 0x7F5334, 0.65);
+    }
+    for (x, y, k) in [(-2.7, -2.4, 1.0), (2.9, 0.9, 1.2), (-3.6, 0.9, 0.8), (3.9, -1.6, 0.8)] {
+        let c = vec2(x, y);
+        let green = 0x5F9468;
+        a.line(&[c + vec2(0.0, 0.6) * k, c - vec2(0.0, 0.6) * k], 0.34 * k, green, 0.95);
+        a.line(&[c + vec2(0.0, 0.15) * k, c + vec2(0.42, 0.1) * k, c + vec2(0.42, -0.3) * k], 0.2 * k, green, 0.95);
+        a.line(&[c + vec2(0.0, 0.3) * k, c + vec2(-0.4, 0.25) * k, c + vec2(-0.4, -0.12) * k], 0.2 * k, green, 0.95);
+        a.disc(c - vec2(0.0, 0.72) * k, 0.12 * k, 0xE86F8F, 0.95);
+    }
+}
+
 // Things. They stand on the table around the origin and are about one unit wide.
 
 /// A plate that lies on the table.
@@ -1117,6 +1189,36 @@ fn feast() -> [Vec<Shape>; PLACES] {
         group(vec![drum()]), group(vec![put(mandarin(), 1.05, 0.0, [-0.3, 0.0, 0.0]), put(mandarin(), 0.95, 70.0, [0.2, 0.0, 0.14]), put(walnut(), 0.9, 20.0, [-0.06, 0.0, 0.5])]), group(vec![put(walnut(), 1.1, 0.0, O), put(walnut(), 1.0, 60.0, [0.1, 0.0, 0.42])]),
         put(mouse(), 1.05, -62.0, O), put(candy_cane(), 1.0, -20.0, O), group(vec![put(walnut(), 1.1, 30.0, O), put(walnut(), 1.0, -40.0, [-0.38, 0.0, 0.2])]),
     ]
+}
+
+fn road_cone() -> Vec<Shape> {
+    vec![block(0.62, 0.06, 0.62, DARK, [0.0, 0.03, 0.0]), cone(0.24, 0.05, 0.78, CORAL, [0.0, 0.44, 0.0], Y), rod(0.165, 0.13, WHITE, [0.0, 0.4, 0.0], Y), rod(0.115, 0.09, WHITE, [0.0, 0.62, 0.0], Y)]
+}
+
+fn spanner(color: u32) -> Vec<Shape> {
+    vec![block(0.8, 0.06, 0.13, color, [0.0, 0.04, 0.0]), hoop(0.17, 0.09, 0.07, color, [0.46, 0.04, 0.0], Y), hoop(0.15, 0.08, 0.07, color, [-0.45, 0.04, 0.0], Y)]
+}
+
+fn small_cactus() -> Vec<Shape> {
+    let mut v = (crate::gifts::ALL[10].shapes)();
+    v.push(rod(0.2, 0.03, SAND, [0.0, 0.015, 0.0], Y));
+    put(v, 1.45, 0.0, O)
+}
+
+fn cup() -> Vec<Shape> {
+    vec![rod(0.34, 0.04, CREAM, [0.0, 0.02, 0.0], Y), cone(0.15, 0.23, 0.28, TEAL, [0.0, 0.18, 0.0], Y), rod(0.2, 0.02, 0x9A5A34, [0.0, 0.32, 0.0], Y), torus(0.09, 0.03, TEAL, [0.26, 0.19, 0.0], Z)]
+}
+
+fn night_drive() -> [Vec<Shape>; PLACES] {
+    [put(road_cone(), 1.0, 15.0, O), suitcase(), put(spanner(STEEL), 1.0, 30.0, O), put(spanner(CORAL), 0.9, -40.0, O), put(matches(), 1.0, 10.0, O), put(road_cone(), 0.75, 0.0, O)]
+}
+
+fn tea_time() -> [Vec<Shape>; PLACES] {
+    [group(vec![put(cup(), 1.1, 20.0, [-0.2, 0.0, 0.1])]), put(wool(CORAL), 1.0, 0.0, O), put(mitten(TEAL), 1.0, 20.0, O), put(mitten(TEAL), 1.0, -30.0, O), cup(), put(matches(), 1.0, 60.0, O)]
+}
+
+fn roadside() -> [Vec<Shape>; PLACES] {
+    [small_cactus(), put(road_cone(), 1.0, 30.0, O), put(spanner(STEEL), 1.0, 40.0, O), put(spanner(TEAL), 0.9, -25.0, O), stones(), put(small_cactus(), 0.8, 0.0, O)]
 }
 
 #[cfg(test)]

@@ -70,11 +70,18 @@ pub(crate) fn spots(fault: Fault, l: &Looks, dir: Vec3, rng: &mut Rng) -> Option
 /// The middle and four corners of a square on a flat piece of the surface.
 fn patch_spots(l: &Looks, dir: Vec3, rng: &mut Rng) -> Vec<Spot> {
     let mut half = (l.radius * 0.24).clamp(0.13, 0.3);
-    for tries in 0..240 {
+    // Near the middle at first. A tyre has something to patch only at the edge.
+    let mut reach = 0.55;
+    let mut any = None;
+    for tries in 0..320 {
         if tries % 40 == 39 {
             half *= 0.85;
+            reach = 0.9;
         }
-        let Some((c, normal)) = surface(l, dir, rng.range(-0.55, 0.55), rng.range(-0.55, 0.55)) else { continue };
+        let Some((c, normal)) = surface(l, dir, rng.range(-reach, reach), rng.range(-reach, reach)) else { continue };
+        if any.is_none_or(|(_, n): (Vec3, Vec3)| normal.dot(dir) > n.dot(dir)) {
+            any = Some((c, normal));
+        }
         let x = Vec3::Y.cross(normal).normalize_or(Vec3::X);
         let (x, y) = (Quat::from_axis_angle(normal, rng.range(-0.25, 0.25)) * x, normal);
         let up = y.cross(x);
@@ -90,7 +97,7 @@ fn patch_spots(l: &Looks, dir: Vec3, rng: &mut Rng) -> Vec<Spot> {
         }
     }
     let c = l.center + dir * l.radius * 0.5;
-    let (c, normal) = surface(l, dir, 0.0, 0.0).unwrap_or((c, dir));
+    let (c, normal) = any.unwrap_or((c, dir));
     let x = Vec3::Y.cross(normal).normalize_or(Vec3::X) * half * 0.72;
     let y = normal.cross(x);
     [Vec3::ZERO, -x - y, x - y, x + y, y - x].map(|d| Spot { a: c + d, b: c + d, normal, size: half * 0.5 }).into()

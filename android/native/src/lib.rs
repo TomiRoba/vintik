@@ -10,6 +10,7 @@ use jni::JNIEnv;
 use repair_core::app::{App, Check, Touch, Update};
 use repair_core::audio::Audio;
 use repair_core::bench::Cue;
+use repair_core::ear::Sound;
 use repair_core::glow;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::Mutex;
@@ -101,13 +102,13 @@ export!(Java_io_github_tomiroba_vintik_Native_frame(env, dt: jfloat) -> jint {
             bits |= match c {
                 _ if !a.settings.haptics => 0,
                 Cue::Snap | Cue::ScrewIn | Cue::ScrewOut | Cue::Refuse | Cue::Healed | Cue::Win => 4,
-                Cue::Tap | Cue::Pick | Cue::Drop | Cue::Ratchet(_) | Cue::Spot(_) | Cue::Oil | Cue::Solder | Cue::Wind | Cue::Stretch(_) => 2,
+                Cue::Tap | Cue::Pick | Cue::Drop | Cue::Ratchet(_) | Cue::Spot(_) | Cue::Oil | Cue::Solder | Cue::Wind | Cue::Stretch(_) | Cue::Listen(Sound::Clicks | Sound::Buzzes, _) => 2,
                 _ => 0,
             };
         }
         let mut s = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         s.cues.append(&mut a.cues);
-        (s.music, s.sound, s.track, s.muffled) = (a.settings.music * if a.speaking { 0.35 } else { 1.0 }, a.settings.sound, a.settings.track, a.paused());
+        (s.music, s.sound, s.track, s.muffled) = (a.settings.music * if a.speaking || a.listening() { 0.35 } else { 1.0 }, a.settings.sound, a.settings.track, a.paused());
         bits
     })
 });

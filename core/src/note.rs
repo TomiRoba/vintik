@@ -13,7 +13,7 @@ const KINDS: [(Fault, &str); 11] = [
 ];
 /// Every text of this module, so that tests can look for missing translations.
 pub const TEXTS: &[&str] = &[
-    "What to do", KINDS[0].1, KINDS[1].1, KINDS[2].1, KINDS[3].1, KINDS[4].1, KINDS[5].1, KINDS[6].1, KINDS[7].1, KINDS[8].1, KINDS[9].1, KINDS[10].1,
+    "What to do", "Find by ear", KINDS[0].1, KINDS[1].1, KINDS[2].1, KINDS[3].1, KINDS[4].1, KINDS[5].1, KINDS[6].1, KINDS[7].1, KINDS[8].1, KINDS[9].1, KINDS[10].1,
 ];
 
 #[derive(Debug, PartialEq)]
@@ -36,16 +36,25 @@ fn list(names: &[&str]) -> String {
     seen.iter().map(|(n, k)| if *k > 1 { format!("{} ×{k}", n.to_lowercase()) } else { n.to_lowercase() }).collect::<Vec<_>>().join(", ")
 }
 
-pub fn tasks(r: &Repair, faults: &[(String, Fault)], lang: &Lang) -> Vec<Task> {
+/// What to do about a fault.
+pub fn verb(f: Fault) -> &'static str {
+    KINDS.iter().find(|k| k.0 == f).map_or("", |k| k.1)
+}
+
+/// Only what is `known` is written down, the rest has to be found first.
+pub fn tasks(r: &Repair, faults: &[(String, Fault)], known: &[bool], lang: &Lang) -> Vec<Task> {
+    let is_known = |i: usize| known.get(i).copied().unwrap_or(true);
+    let hidden = (0..faults.len()).filter(|i| !is_known(*i)).count();
+    let search = (hidden > 0).then(|| Task { verb: "Find by ear", parts: hidden.to_string(), done: false });
     KINDS.iter().filter_map(|(kind, verb)| {
-        let slots: Vec<usize> = faults.iter().filter(|f| f.1 == *kind).filter_map(|f| r.level.parts.iter().position(|p| p.id == f.0)).collect();
+        let slots: Vec<usize> = faults.iter().enumerate().filter(|(i, f)| f.1 == *kind && is_known(*i)).filter_map(|(_, f)| r.level.parts.iter().position(|p| p.id == f.0)).collect();
         let names: Vec<&str> = slots.iter().map(|&s| lang.t(r.part(s).name)).collect();
         let done = slots.iter().all(|&s| match kind {
             Fault::Worn | Fault::Loose => r.good(s),
             _ => r.items.iter().any(|i| i.part == s && i.flaw == Some(*kind) && i.clean()),
         });
         (!slots.is_empty()).then(|| Task { verb, parts: list(&names), done })
-    }).collect()
+    }).chain(search).collect()
 }
 
 const TEXT: f32 = 15.0;
@@ -106,7 +115,7 @@ mod tests {
             let short: Vec<_> = faults.iter().map(|f| (f.0.as_str(), f.1)).collect();
             let mut r = Repair::new(level.clone(), &short);
             let lang = Lang::new(1);
-            let count = |r: &Repair| { let t = tasks(r, &faults, &lang); (t.iter().filter(|t| t.done).count(), t.len()) };
+            let count = |r: &Repair| { let t = tasks(r, &faults, &[], &lang); (t.iter().filter(|t| t.done).count(), t.len()) };
             assert_eq!(count(&r).0, 0, "{}", level.id);
             loop {
                 let a = r.next();
@@ -118,6 +127,18 @@ mod tests {
             let (done, all) = count(&r);
             assert!(done == all && all >= 2, "{}: {done} of {all}", level.id);
         }
+    }
+
+    #[test]
+    fn what_was_not_found_is_only_counted() {
+        let level = levels::ALL[0]();
+        let faults: Vec<(String, Fault)> = level.faults.iter().map(|f| (f.0.to_string(), f.1)).collect();
+        let r = Repair::new(level, &[]);
+        let mut known = vec![false; faults.len()];
+        let all = |known: &[bool]| tasks(&r, &faults, known, &Lang::new(0));
+        assert_eq!(all(&known), [Task { verb: "Find by ear", parts: faults.len().to_string(), done: false }]);
+        known[1] = true;
+        assert_eq!(all(&known).iter().map(|t| t.verb).collect::<Vec<_>>(), [verb(faults[1].1), "Find by ear"]);
     }
 
     #[test]

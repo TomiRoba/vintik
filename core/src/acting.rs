@@ -180,10 +180,14 @@ pub fn line(id: &str) -> &'static [Gesture] {
         "radio-in-3" => &[Listen, Shrug, Sad],
         "radio-out-1" => &[Cheer, Listen],
         "radio-out-2" => &[Laugh, Warm],
-        "radio-out-3" => &[Explain, Nod, Wave],
+        "radio-out-3" => &[Listen, Sway],
+        "radio-out-4" => &[Surprise, Clap],
+        "radio-out-5" => &[Heart, Explain, Wave],
         "musicbox-in-1" => &[Bow, Point, Sway],
-        "musicbox-in-2" => &[Sad, Think],
-        "musicbox-in-3" => &[Heart, Bow],
+        "musicbox-in-2" => &[Explain, Laugh, Nod],
+        "musicbox-in-3" => &[Laugh],
+        "musicbox-in-4" => &[Sad, Think],
+        "musicbox-in-5" => &[Heart, Bow],
         "musicbox-out-1" => &[Surprise, Listen],
         "musicbox-out-2" => &[Heart, Explain],
         "musicbox-out-3" => &[Nod, Sway],
@@ -215,6 +219,31 @@ pub fn line(id: &str) -> &'static [Gesture] {
         "projector-out-4" => &[Point, Clap],
         "projector-out-5" => &[Shake, Explain, Laugh],
         "projector-out-6" => &[Cheer, Wave],
+        "lantern-back-in-1" => &[Wave, Laugh, Proud],
+        "lantern-back-in-2" => &[Shrug, Sad],
+        "lantern-back-in-3" => &[Explain, Proud, Sad],
+        "lantern-back-in-4" => &[Laugh, Clap],
+        "lantern-back-out-1" => &[Cheer, Clap, Think],
+        "lantern-back-out-2" => &[Heart],
+        "lantern-back-out-3" => &[Laugh, Photo, Wave],
+        "player-back-in-1" => &[Wave, Heart, Accordion],
+        "player-back-in-2" => &[Shrug, Explain, Sad],
+        "player-back-in-3" => &[Laugh],
+        "player-back-out-1" => &[Listen, Cheer],
+        "player-back-out-2" => &[Laugh, Nod],
+        "player-back-out-3" => &[Heart, Accordion, Wave],
+        "tram-back-in-1" => &[Wave, Point, Think],
+        "tram-back-in-2" => &[Explain, Shake, Shrug],
+        "tram-back-in-3" => &[Nod, Clap],
+        "tram-back-out-1" => &[Laugh, Point, Bounce],
+        "tram-back-out-2" => &[Salute],
+        "tram-back-out-3" => &[Watch, Cheer, Wave],
+        "van-wheel-in-1" => &[Surprise, Listen],
+        "van-wheel-in-2" => &[Shake, Explain, Point],
+        "van-wheel-in-3" => &[Fan, Nod],
+        "van-wheel-out-1" => &[Clap, Shake, Laugh],
+        "van-wheel-out-2" => &[Think],
+        "van-wheel-out-3" => &[Point, Laugh],
         _ => &[],
     }
 }
@@ -263,16 +292,17 @@ pub fn listening(id: &str, who: Who, t: f32, long: f32) -> Act {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::story::{line_id, CHAPTERS};
+    use crate::story::{line_id, Meeting, Who, CHAPTERS, VISITS};
 
     #[test]
     fn every_line_is_played() {
         let mut used = std::collections::HashSet::new();
-        for c in CHAPTERS {
-            for (outro, lines) in [(false, c.intro), (true, c.outro)] {
+        let alone = |m: &Meeting| m.intro.iter().chain(m.outro).all(|l| l.0 == Who::You);
+        for m in (0..CHAPTERS.len()).map(Meeting::chapter).chain(VISITS.iter().map(|v| v.talk)).filter(|m| !alone(m)) {
+            for (outro, lines) in [(false, m.intro), (true, m.outro)] {
                 let mut last: &[Gesture] = &[];
                 for i in 0..lines.len() {
-                    let id = line_id(c, outro, i, None);
+                    let id = line_id(m.id, outro, i, None);
                     let now = line(&id);
                     assert!(!now.is_empty(), "nobody moves at {id}");
                     assert_ne!(now, last, "the same twice at {id}");

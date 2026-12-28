@@ -20,7 +20,7 @@ pub const LINES: [(f32, &str); 4] = [
     (13.6, "Every thing gets a place on the shelf and a note that says what to do. And then we begin."),
 ];
 /// Every text of this module, so that tests can look for missing translations.
-pub const TEXTS: &[&str] = &[LINES[0].1, LINES[1].1, LINES[2].1, LINES[3].1, "Who is travelling?", "She", "He", "Off we go", "Next stop", "Begin"];
+pub const TEXTS: &[&str] = &[LINES[0].1, LINES[1].1, LINES[2].1, LINES[3].1, "Who is travelling?", "She", "He", "Off we go", "Next stop", "Begin", "What was that?"];
 
 /// The film stays at its last picture from here on.
 pub const FILM_END: f32 = 17.0;
@@ -38,7 +38,20 @@ pub enum Ride {
     Film,
     /// From one place to another, numbers of chapters.
     Trip(usize, usize),
+    /// Something breaks halfway, and later the rest of the way.
+    Halt(usize, usize),
+    Rest(usize, usize),
 }
+
+impl Ride {
+    /// Between two chapters.
+    pub fn drives(self) -> bool {
+        matches!(self, Ride::Trip(..) | Ride::Halt(..) | Ride::Rest(..))
+    }
+}
+
+/// The van stands from here on.
+const STUCK: f32 = 1.7;
 
 const R: f32 = 5.0;
 const VAN: f32 = 0.62;
@@ -142,8 +155,8 @@ fn van() -> Vec<Shape> {
     v
 }
 
-fn wheel() -> Vec<Shape> {
-    let mut v = vec![rod(0.21, 0.88, INK, O, Z), rod(0.13, 0.9, CREAM, O, Z), rod(0.05, 0.92, SILVER, O, Z)];
+fn wheel(hub: u32) -> Vec<Shape> {
+    let mut v = vec![rod(0.21, 0.88, INK, O, Z), rod(0.13, 0.9, hub, O, Z), rod(0.05, 0.92, SILVER, O, Z)];
     v.extend((0..5).map(|i| { let a = i as f32 / 5.0 * TAU; rod(0.022, 0.915, DARK, [a.cos() * 0.09, a.sin() * 0.09, 0.0], Z) }));
     v
 }
@@ -195,6 +208,8 @@ pub struct Road {
     heroes: Vec<Figure>,
     guests: Vec<Figure>,
     sky: Sky,
+    /// Paint of the wheels, set it before `draw`.
+    pub hub: Option<u32>,
 }
 
 /// How far the planet has turned, and how fast it does.
@@ -206,6 +221,15 @@ fn turned(ride: Ride, t: f32) -> (f32, f32) {
             let left = (HALT - t).max(0.0);
             let speed = 0.42 * (left / 1.6).min(1.0);
             (-if left < 1.6 { 0.42 * left * left / 3.2 } else { 0.42 * (left - 0.8) }, speed)
+        }
+        Ride::Halt(a, b) => {
+            let way = (b - a) as f32 * STEP;
+            let k = (t / STUCK).clamp(0.0, 1.0);
+            (a as f32 * STEP + way * 0.5 * (1.0 - (1.0 - k) * (1.0 - k)), way * (1.0 - k) / STUCK * 4.0)
+        }
+        Ride::Rest(a, b) => {
+            let (all, speed) = turned(Ride::Trip(a, b), t);
+            ((all + b as f32 * STEP) * 0.5, speed * 0.5)
         }
         Ride::Trip(a, b) => {
             let way = if b > a { b - a } else { b + 12 - a } as f32 * STEP;
@@ -231,7 +255,15 @@ pub fn cues(ride: Ride, old: f32, now: f32, out: &mut Vec<Cue>) {
                 out.push(Cue::Ready);
             }
         }
-        Ride::Trip(..) => if passed(TRIP_END - 0.6) { out.push(Cue::Snap) },
+        Ride::Halt(..) => {
+            if passed(STUCK - 0.75) || passed(STUCK - 0.4) {
+                out.push(Cue::Scrap);
+            }
+            if passed(STUCK) {
+                out.push(Cue::Refuse);
+            }
+        }
+        Ride::Trip(..) | Ride::Rest(..) => if passed(TRIP_END - 0.6) { out.push(Cue::Snap) },
     }
 }
 
@@ -248,7 +280,7 @@ impl Road {
         add(Piece::Planet, planet(), 1.0);
         (0..places::ALL.len()).for_each(|i| add(Piece::Place(i), (places::ALL[i].things)(), 0.45));
         add(Piece::Van, van(), 0.8);
-        add(Piece::Wheel, wheel(), 0.8);
+        add(Piece::Wheel, wheel(self.hub.unwrap_or(CREAM)), 0.8);
         add(Piece::Hatch, hatch(), 0.6);
         add(Piece::Cloud, places::cloud(), 0.6);
         add(Piece::Lamp, vec![ball(0.1, 0xFFE28A, O).lit()], 0.6);
@@ -278,7 +310,7 @@ impl Road {
         let top = R + 0.75;
         let (target, half, height) = match ride {
             Ride::Choice(_) => (vec3(0.0, R + 0.52, 0.4), 1.35, 0.14),
-            Ride::Trip(..) => (vec3(0.0, top - 0.15, 0.0), 1.9 - 0.25 * smooth(t / TRIP_END), 0.2),
+            Ride::Trip(..) | Ride::Halt(..) | Ride::Rest(..) => (vec3(0.0, top - 0.15, 0.0), 1.9 - 0.25 * smooth(t / TRIP_END), 0.2),
             Ride::Film => {
                 let near = smooth((t - 3.4) / 2.2);
                 let halt = smooth((t - HALT + 0.8) / 1.4);
@@ -293,7 +325,7 @@ impl Road {
             }
         };
         // Held sideways the words cover the lower half.
-        let (target, half) = if aspect > 1.3 && !matches!(ride, Ride::Trip(..)) { {
+        let (target, half) = if aspect > 1.3 && !ride.drives() { {
             let near = if ride == Ride::Film { 0.3 + 0.7 * smooth((t - 3.4) / 2.2) } else { 1.0 };
             (target - Vec3::Y * half * 0.62 * near, half * (1.1 + 0.32 * near))
         } } else { (target, half) };
@@ -309,9 +341,11 @@ impl Road {
         let mut draws = vec![self.sky.draw(gfx, view, aspect, dist + 24.0, dusk(sky, dark), -0.5)];
 
         let world = Mat4::from_rotation_z(angle);
-        let shake = speed.min(1.0) * 0.022;
+        // It jerks before it stops.
+        let jerk = if matches!(ride, Ride::Halt(..)) && (STUCK - 0.8..STUCK + 0.15).contains(&t) { 0.055 } else { 0.0 };
+        let shake = speed.min(1.0) * 0.022 + jerk;
         let van = Mat4::from_translation(vec3(0.0, R + 0.035 + shake * (t * 17.0).sin().abs(), 0.0)) * Mat4::from_rotation_z(shake * 0.6 * (t * 8.3).sin()) * Mat4::from_scale(Vec3::splat(VAN));
-        let open = match ride { Ride::Film => spring((t - HATCH) / 0.55), Ride::Choice(_) => 1.0, Ride::Trip(..) => 0.0 };
+        let open = match ride { Ride::Film => spring((t - HATCH) / 0.55), Ride::Choice(_) => 1.0, _ => 0.0 };
         for (piece, mesh) in &self.gpu {
             match piece {
                 Piece::Planet => put(&mut draws, mesh, world, 0.0).for_each(drop),
@@ -334,6 +368,18 @@ impl Road {
                     put(&mut draws, mesh, Mat4::from_translation(p) * Mat4::from_rotation_z(a) * Mat4::from_scale(Vec3::splat(0.75 + (i % 4) as f32 * 0.16)), 0.0).for_each(|d| d.shadow = false);
                 },
                 Piece::Lamp => {
+                    if matches!(ride, Ride::Halt(..)) && t > STUCK - 0.8 {
+                        // Dark clouds from the front of it.
+                        for i in 0..6 {
+                            let k = ((t - STUCK + 0.8) * 0.6 - i as f32 * 0.16).max(0.0).fract();
+                            let p = van * vec3(0.95 + 0.1 * (i as f32 * 2.1).sin() - k * 0.35, 0.6 + k * 1.1, 0.25).extend(1.0);
+                            let size = 1.5 * (k * std::f32::consts::PI).sin().max(0.0).sqrt();
+                            put(&mut draws, mesh, Mat4::from_translation(p.truncate()) * Mat4::from_scale(Vec3::splat(size)), 1.0).for_each(|d| {
+                                (d.pass, d.shadow) = (Pass::Solid, false);
+                                d.tint = glam::vec4(0.36, 0.42, 0.75, 1.0);
+                            });
+                        }
+                    }
                     if let Ride::Film = ride {
                         // Smoke of the kettle rises from the chimney.
                         for i in 0..4 {
@@ -398,6 +444,9 @@ mod tests {
     fn the_van_ends_where_the_story_begins() {
         assert_eq!(turned(Ride::Film, HALT).0, 0.0);
         assert_eq!(turned(Ride::Trip(3, 4), TRIP_END).0, 4.0 * STEP);
+        // A break on the way: the rest begins where it stopped.
+        assert!((turned(Ride::Halt(3, 4), TRIP_END).0 - turned(Ride::Rest(3, 4), 0.0).0).abs() < 1e-5);
+        assert!((turned(Ride::Rest(3, 4), TRIP_END).0 - 4.0 * STEP).abs() < 1e-5);
         assert!((turned(Ride::Trip(11, 0), TRIP_END).0 - TAU).abs() < 1e-4);
         // It never drives backwards or jumps.
         let all: Vec<f32> = (0..700).map(|i| turned(Ride::Film, i as f32 * 0.02).0).collect();

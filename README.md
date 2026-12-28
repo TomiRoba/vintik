@@ -12,6 +12,10 @@ Vintik is Russian for a little screw.
 - **Workshop.** Any object, with different faults every time. Mended things can be taken out again and looked at while they work.
 - About thirty parts in every object, and at least five minutes of work. An unfinished repair waits for you.
 - Mended things stand in a room and work. Coins for repairs buy faster tools, a lamp, a rug or a new mug, never for real money.
+- Find the faults by ear: it clicks, buzzes, creaks, or it is silent.
+- The guarantee is real. Customers come back with a new fault and a good excuse, and your paint and the golden glue are still there.
+- Postcards tell how one repair helps somebody in another town.
+- The house on wheels breaks down as well: its headlamp, stove and wheel. Presents of the customers decorate it.
 - A note says what to do. In the end the object gets a fresh coat of paint, and the sticker with the little screw: the guarantee of the workshop.
 - Something is hidden inside every object, with a story of its own.
 - A cat sleeps on the table. It can be stroked.

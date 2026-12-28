@@ -11,7 +11,7 @@ macro_rules! levels {
 }
 
 levels! {
-    lantern, clock, player, tram, camera, console, radio, musicbox, watch, phone, telephone, projector, snowglobe, nutcracker,
+    lantern, clock, player, tram, camera, console, radio, musicbox, watch, phone, telephone, projector, headlamp, stove, wheel, snowglobe, nutcracker,
 }
 
 pub fn count() -> usize {

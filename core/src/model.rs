@@ -31,6 +31,13 @@ pub enum Fault {
 }
 
 impl Fault {
+    pub const ALL: [Fault; 11] = [Fault::Worn, Fault::Dirty, Fault::Cracked, Fault::Loose, Fault::Dry, Fault::Joint, Fault::Slack, Fault::Hole, Fault::Slipped, Fault::Unwound, Fault::Detuned];
+
+    /// The fault with this name in a saved text.
+    pub fn named(name: &str) -> Option<Fault> {
+        Fault::ALL.into_iter().find(|f| format!("{f:?}") == name)
+    }
+
     /// Number of places to work on.
     pub fn spots(self) -> usize {
         match self {

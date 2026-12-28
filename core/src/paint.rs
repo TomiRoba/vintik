@@ -130,6 +130,12 @@ impl Sticker {
     }
 }
 
+/// Name of a colour from the pots.
+pub fn colour_name(c: u32) -> Option<&'static str> {
+    const NAMES: [&str; 8] = ["coral", "mustard", "green", "teal", "sky blue", "navy", "plum", "pink"];
+    COLORS.iter().position(|p| *p == c).map(|i| NAMES[i])
+}
+
 /// The colour that paint covers.
 pub fn original(level: &Level) -> u32 {
     level.parts.iter().find(|p| p.fixed && p.id == "body").map_or(kit::CREAM, |p| p.shape[0].color)

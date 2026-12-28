@@ -1073,16 +1073,21 @@ fn portrait(gfx: &mut Gfx, id: &str, picture: usize) {
     } else {
         shapes(id)
     };
-    let mesh = Mesh::build(&shapes);
-    let (mid, radius) = mesh.bounds();
     let tilt = if id == "rug" { 0.9 } else if id.starts_with("tools") || id == "pro-cloth" { 0.65 } else { 0.32 };
+    let flat = matches!(id, "painting" | "curtains" | "garland" | "rug");
+    picture_of(gfx, &shapes, picture, tilt, if flat { 0.0 } else { -0.4 });
+}
+
+/// A small picture of a thing, seen from a little above and turned.
+pub(crate) fn picture_of(gfx: &mut Gfx, shapes: &[Shape], picture: usize, tilt: f32, turn: f32) {
+    let mesh = Mesh::build(shapes);
+    let (mid, radius) = mesh.bounds();
     let dir = vec3(0.0, tilt, 1.0).normalize();
     let eye = mid + dir * radius * 5.2;
     let vp = Mat4::perspective_rh_gl(23f32.to_radians(), 1.0, radius, radius * 12.0) * Mat4::look_at_rh(eye, mid, Vec3::Y);
     let mut light = Bench::light(&THEMES[0]);
     light.sun = vec3(-0.5, 0.72, 0.62).normalize();
-    let flat = matches!(id, "painting" | "curtains" | "garland" | "rug");
-    let turn = Mat4::from_translation(mid) * Mat4::from_rotation_y(if flat { 0.0 } else { -0.4 }) * Mat4::from_translation(-mid);
+    let turn = Mat4::from_translation(mid) * Mat4::from_rotation_y(turn) * Mat4::from_translation(-mid);
     let meshes = upload(gfx, &mesh);
     let draws: Vec<Draw> = meshes.iter().map(|&(m, pass)| { let mut d = Draw::new(m, turn, pass); d.glow = f32::from(pass == Pass::Lit) * 0.9; d }).collect();
     let old = std::mem::replace(&mut gfx.picture_size, 256);

@@ -4,6 +4,7 @@
 use crate::acting::{self, Act};
 use crate::bench::{upload, Cue, FOV};
 use crate::gfx::{Draw, Gfx, MeshId, Pass};
+use crate::gifts;
 use crate::keep::Keep;
 use crate::kit::*;
 use crate::levels;
@@ -12,7 +13,7 @@ use crate::people::{Figure, Pose, HEAD};
 use crate::places;
 use crate::road::{daylight, dusk, Sky};
 use crate::room::Thing;
-use crate::story::{Who, CHAPTERS};
+use crate::story::{Meeting, Who, LETTERS};
 use glam::{vec2, vec3, Mat4, Vec2, Vec3};
 
 /// Seconds after which the customer stands at the counter and has put the thing onto it.
@@ -31,8 +32,12 @@ fn smooth(k: f32) -> f32 {
 
 #[derive(Default)]
 pub struct Stop {
-    chapter: usize,
+    meet: Meeting,
     outro: bool,
+    /// Nobody comes: the van is being decorated.
+    furnish: bool,
+    /// Chapters that are over; as many postcards hang at the counter.
+    pub chapter: usize,
     time: f32,
     /// Seconds since the thing went to the shelf, or away with its owner.
     done: Option<f32>,
@@ -41,6 +46,11 @@ pub struct Stop {
     acts: Vec<Act>,
     /// Where everybody is on the screen, in pixels: above the head, and beside the cheek.
     heads: Vec<(Who, [Vec2; 2])>,
+    /// Where the places for presents are on the screen, in pixels.
+    pub spots: Vec<Vec2>,
+    presents: Vec<(usize, Vec<(MeshId, Pass)>)>,
+    /// What `presents` was built for.
+    placed: Option<std::collections::BTreeMap<usize, String>>,
     guests: Vec<(Who, Figure)>,
     thing: Option<Thing>,
     van: Vec<(MeshId, Pass)>,
@@ -50,10 +60,9 @@ pub struct Stop {
 }
 
 /// Everybody but the hero who talks in this part of the chapter.
-fn guests(chapter: usize, outro: bool) -> Vec<Who> {
-    let c = &CHAPTERS[chapter];
+fn guests(meet: &Meeting, outro: bool) -> Vec<Who> {
     let mut all = vec![];
-    for (who, _) in if outro { c.outro } else { c.intro } {
+    for (who, _) in meet.lines(outro) {
         if *who != Who::You && !all.contains(who) {
             all.push(*who);
         }
@@ -70,6 +79,8 @@ fn van() -> Vec<Shape> {
         block(18.0, 0.13, 1.2, 0xBE8157, [0.0, -0.065, 0.1]), block(18.0, 0.05, 0.06, WALNUT, [0.0, -0.09, 0.7]), block(18.0, 3.4, 0.2, TEAL, [0.0, -1.85, 0.5]),
         // The shelf.
         block(3.5, 0.1, 0.8, 0xBE8157, [0.0, 3.05, -0.15]), block(3.5, 0.03, 0.05, 0xD79E72, [0.0, 3.08, 0.26]),
+        // Another shelf for presents.
+        block(3.5, 0.08, 0.72, 0xBE8157, [0.0, 4.32, -0.18]), block(3.5, 0.03, 0.05, 0xD79E72, [0.0, 4.34, 0.19]),
         // A bell on the counter.
         rod(0.2, 0.05, WALNUT, [-1.42, 0.03, 0.25], Y), blob(0.17, [1.0, 0.8, 1.0], BRASS, [-1.42, 0.08, 0.25]), ball(0.04, BRASS, [-1.42, 0.24, 0.25]),
         // On the shelf: books, a teapot and a plant.
@@ -83,6 +94,7 @@ fn van() -> Vec<Shape> {
     }
     for x in [-1.35, 1.35] {
         v.push(tube(&[[x, 2.72, -0.48], [x, 2.8, -0.2], [x, 2.99, 0.08]], 0.035, WALNUT));
+        v.push(tube(&[[x * 0.52, 4.02, -0.48], [x * 0.52, 4.1, -0.24], [x * 0.52, 4.27, 0.04]], 0.03, WALNUT));
     }
     // Drawers and wooden panels.
     for i in -5..=5 {
@@ -114,10 +126,36 @@ fn van() -> Vec<Shape> {
     v
 }
 
+/// The postcards that have come so far, on a string along the counter.
+fn post(chapter: usize) -> Vec<Shape> {
+    let mut v = vec![];
+    for (i, l) in LETTERS.iter().enumerate().filter(|l| l.1.before < chapter) {
+        let (x, p) = (-1.44 + i as f32 * 0.32, &places::ALL[l.place]);
+        let turn = ((i * 7) % 5) as f32 * 2.2 - 4.4;
+        let mut add = |s: Shape| v.push(s.turned(0.0, 0.0, turn));
+        add(block(0.27, 0.36, 0.02, WHITE, [x, -0.4, 0.75]));
+        add(block(0.22, 0.13, 0.02, p.sky[0], [x, -0.33, 0.757]));
+        add(block(0.22, 0.07, 0.02, p.sky[1], [x, -0.39, 0.759]));
+        add(block(0.22, 0.09, 0.02, p.ground, [x, -0.45, 0.761]));
+        add(block(0.035, 0.1, 0.05, CORAL, [x, -0.22, 0.77]));
+    }
+    if !v.is_empty() {
+        v.push(tube(&[[-1.75, -0.13, 0.76], [-0.8, -0.2, 0.76], [0.8, -0.2, 0.76], [1.75, -0.13, 0.76]], 0.012, SAND));
+    }
+    v
+}
+
 impl Stop {
-    pub fn enter(&mut self, chapter: usize, outro: bool) {
-        let same = self.chapter == chapter && self.outro == outro;
-        (self.chapter, self.outro, self.time, self.done) = (chapter, outro, if outro { HERE } else { 0.0 }, None);
+    /// The van from inside without anybody, to decorate it.
+    pub fn furnish(&mut self, place: usize) {
+        self.enter(Meeting { place, ..Meeting::default() }, false);
+        self.furnish = true;
+        self.street.push((usize::MAX, Pass::Solid));
+    }
+
+    pub fn enter(&mut self, meet: Meeting, outro: bool) {
+        let same = self.meet.id == meet.id && self.outro == outro && !self.furnish;
+        (self.meet, self.outro, self.furnish, self.time, self.done) = (meet, outro, false, if outro { HERE } else { 0.0 }, None);
         self.line = None;
         self.acts.clear();
         if !same {
@@ -169,7 +207,7 @@ impl Stop {
         if let Some(l) = self.line.as_mut().filter(|_| self.time >= HERE) {
             l.3 += dt;
         }
-        let all = guests(self.chapter, self.outro);
+        let all = if self.furnish { vec![] } else { guests(&self.meet, self.outro) };
         self.acts.resize(all.len(), Act::default());
         for (i, who) in all.iter().enumerate() {
             let goal = match &self.line {
@@ -202,6 +240,9 @@ impl Stop {
         self.time += dt;
         self.done = self.done.map(|t| t + dt);
         self.play(dt);
+        if self.furnish {
+            return;
+        }
         let passed = |old: f32, now: f32, t: f32| old < t && now >= t;
         if !self.outro && passed(old.0, self.time, HERE - 0.1) {
             cues.push(Cue::Spot(6));
@@ -224,6 +265,8 @@ impl Stop {
             gfx.remove(id);
         }
         self.guests.drain(..).for_each(|g| g.1.release(gfx));
+        self.presents.drain(..).flat_map(|p| p.1).for_each(|m| gfx.remove(m.0));
+        self.placed = None;
         if let Some(t) = self.thing.take() {
             t.release(gfx);
         }
@@ -232,16 +275,31 @@ impl Stop {
 
     /// The meshes went away together with the surface.
     pub fn forget(&mut self) {
-        *self = Stop { chapter: self.chapter, outro: self.outro, time: self.time, done: self.done, line: self.line.take(), acts: std::mem::take(&mut self.acts), ..Stop::default() };
+        *self = Stop { meet: self.meet, furnish: self.furnish, chapter: self.chapter, outro: self.outro, time: self.time, done: self.done, line: self.line.take(), acts: std::mem::take(&mut self.acts), ..Stop::default() };
+    }
+
+    /// Presents may move at any time.
+    fn unwrap(&mut self, gfx: &mut Gfx, keep: &Keep) {
+        if self.placed.as_ref() == Some(&keep.van) {
+            return;
+        }
+        self.presents.drain(..).flat_map(|p| p.1).for_each(|m| gfx.remove(m.0));
+        self.presents = keep.van.iter().filter_map(|(&spot, id)| {
+            let g = &gifts::ALL[gifts::of(id)?];
+            (spot < gifts::SPOTS.len()).then(|| (spot, upload(gfx, &Mesh::detailed(&(g.shapes)(), 0.8))))
+        }).collect();
+        self.placed = Some(keep.van.clone());
     }
 
     fn load(&mut self, gfx: &mut Gfx, keep: &Keep) {
+        self.unwrap(gfx, keep);
         if !self.street.is_empty() && self.street.iter().all(|m| m.0 != usize::MAX) {
             return;
         }
         self.release(gfx);
-        let place = &places::ALL[self.chapter];
-        self.van = upload(gfx, &Mesh::detailed(&van(), 0.7));
+        self.unwrap(gfx, keep);
+        let place = &places::ALL[self.meet.place];
+        self.van = upload(gfx, &Mesh::detailed(&[van(), post(self.chapter)].concat(), 0.7));
         let mut street = Mesh::detailed(&(place.things)(), 0.75);
         for v in street.solid.iter_mut().chain(&mut street.lit) {
             v.pos = (Vec3::from(v.pos) * 1.7 + vec3(0.0, STREET, -5.2)).into();
@@ -249,8 +307,11 @@ impl Stop {
         self.street = upload(gfx, &street);
         self.street.extend(upload(gfx, &Mesh::build(&[block(26.0, 0.2, 12.0, place.ground, [0.0, STREET - 0.1, -7.0]), block(26.0, 0.03, 1.5, crate::theme::blend(place.ground, WHITE, 0.45), [0.0, STREET, -1.7])])));
         self.cloud = upload(gfx, &Mesh::detailed(&places::cloud(), 0.8));
-        self.guests = guests(self.chapter, self.outro).into_iter().map(|w| (w, Figure::new(gfx, w, false))).collect();
-        let i = levels::index(CHAPTERS[self.chapter].level).expect("level of the chapter");
+        if self.furnish {
+            return;
+        }
+        self.guests = guests(&self.meet, self.outro).into_iter().map(|w| (w, Figure::new(gfx, w, false))).collect();
+        let i = levels::index(self.meet.level).expect("level of the chapter");
         let mut thing = Thing::new(i, gfx, keep);
         thing.on = self.outro;
         self.thing = Some(thing);
@@ -261,15 +322,15 @@ impl Stop {
         self.load(gfx, keep);
         let t = self.time;
         let aspect = size.0 as f32 / size.1 as f32;
-        let half = if beside { 2.6 } else { (1.8 / aspect).max(3.2) };
-        let target = vec3(if beside { -half * aspect * 0.44 } else { 0.0 }, if beside { 1.55 } else { 1.0 + (half - 3.2) * 0.12 }, 0.0);
+        let half = if beside && self.furnish { 3.3 } else if beside { 2.6 } else { (1.8 / aspect).max(3.2) };
+        let target = vec3(if beside { -half * aspect * 0.44 } else { 0.0 }, if beside && self.furnish { 2.25 } else if beside { 1.55 } else { 1.0 + (half - 3.2) * 0.12 + if self.furnish { 0.8 } else { 0.0 } }, 0.0);
         let dist = half / (FOV.to_radians() * 0.5).tan();
         // The view settles while the customer comes.
         let calm = smooth(t / 1.6);
         let eye = target + vec3(0.25 * (1.0 - calm), 0.1, 1.0).normalize() * dist * (1.0 + 0.06 * (1.0 - calm));
         let view = Mat4::look_at_rh(eye, target, Vec3::Y);
         let vp = Mat4::perspective_rh_gl(FOV.to_radians(), aspect, dist * 0.4, dist + 30.0) * view;
-        let mut draws = vec![self.sky.draw(gfx, view, aspect, dist + 16.0, dusk(places::ALL[self.chapter].sky, dark), -0.25)];
+        let mut draws = vec![self.sky.draw(gfx, view, aspect, dist + 16.0, dusk(places::ALL[self.meet.place].sky, dark), -0.25)];
         draws.extend(self.van.iter().chain(&self.street).map(|&(id, pass)| {
             let mut d = Draw::new(id, Mat4::IDENTITY, pass);
             d.glow = if pass == Pass::Lit { 1.0 } else { 0.0 };
@@ -281,11 +342,22 @@ impl Stop {
             draws.extend(self.cloud.iter().map(|&(id, pass)| Draw { shadow: false, ..Draw::new(id, m, pass) }));
         }
 
+        let pixel = |p: Vec3| { let q = vp.project_point3(p); vec2((q.x * 0.5 + 0.5) * size.0 as f32, (0.5 - q.y * 0.5) * size.1 as f32) };
+        self.spots = gifts::SPOTS.iter().enumerate().map(|(i, p)| pixel(Vec3::from(*p) + Vec3::Y * if gifts::hanging(i) { -0.26 } else { 0.24 })).collect();
+        for (spot, mesh) in &self.presents {
+            // What hangs moves a little in the wind.
+            let sway = if gifts::hanging(*spot) { (t * 1.3 + *spot as f32).sin() * 0.05 } else { 0.0 };
+            let turn = -gifts::SPOTS[*spot][0] * 0.16;
+            let m = Mat4::from_translation(gifts::SPOTS[*spot].into()) * Mat4::from_rotation_z(sway) * Mat4::from_rotation_y(turn);
+            draws.extend(mesh.iter().map(|&(id, pass)| Draw { glow: if pass == Pass::Lit { 1.0 } else { 0.0 }, ..Draw::new(id, m, pass) }));
+        }
+
         let n = self.guests.len();
         let done = self.done.unwrap_or(-1.0);
         // They wave first and then walk away.
         let away = smooth((done - 1.1) / 1.6);
-        let mut owner = Vec3::ZERO;
+        // The things of the van come from the hero, on this side of the counter.
+        let mut owner = vec3(0.4, -2.6, 1.3);
         self.heads.clear();
         for (i, (who, f)) in self.guests.iter().enumerate() {
             let x = match n { 1 => -0.5, 2 => [-0.85, 0.35][i], _ => (i as f32 - (n as f32 - 1.0) * 0.5) * if n > 3 { 0.78 } else { 1.0 } };
@@ -306,7 +378,6 @@ impl Stop {
                 act: self.acts.get(i).copied().unwrap_or_default(),
                 joy: if self.outro && done < 0.0 && self.line.is_none() { 1.0 } else { 0.0 },
             };
-            let pixel = |p: Vec3| { let q = vp.project_point3(p); vec2((q.x * 0.5 + 0.5) * size.0 as f32, (0.5 - q.y * 0.5) * size.1 as f32) };
             self.heads.push((*who, [pixel(at + Vec3::Y * (HEAD + 0.5) * k), pixel(at + vec3(-0.42, HEAD - 0.08, 0.0) * k)]));
             if i == 0 {
                 owner = at + vec3(0.0, 1.0 * k * 0.66, 0.5);
@@ -349,13 +420,14 @@ impl Stop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::story::{CHAPTERS, VISITS};
 
     #[test]
     fn somebody_comes_in_every_chapter() {
-        for c in 0..CHAPTERS.len() {
+        for m in (0..CHAPTERS.len()).map(Meeting::chapter).chain(VISITS.iter().filter(|v| !v.van).map(|v| v.talk)) {
             for outro in [false, true] {
-                let g = guests(c, outro);
-                assert!((1..=4).contains(&g.len()) && !g.contains(&Who::You), "chapter {c}: {g:?}");
+                let g = guests(&m, outro);
+                assert!((1..=4).contains(&g.len()) && !g.contains(&Who::You), "{}: {g:?}", m.id);
             }
         }
     }

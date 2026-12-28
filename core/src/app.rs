@@ -3,15 +3,18 @@
 use crate::audio::TRACKS;
 use crate::bench::{Bench, Cue, Note};
 use crate::canvas::{rect, Canvas, Face, Rect, DARK, LIGHT};
+use crate::ear::{self, Ear};
 use crate::faces;
+use crate::gifts;
 use crate::hands;
 use crate::intro::{self, Intro};
 use crate::keep::Keep;
 use crate::gfx::Gfx;
 use crate::lang::{Lang, LANGUAGES};
 use crate::levels;
-use crate::model::{Fault, Kind, Tool};
+use crate::model::{Fault, Kind, Tool, Voice};
 use crate::note;
+use crate::places;
 use crate::paint;
 use crate::rack;
 use crate::repair::{effort, random_faults, Action, Rng};
@@ -21,7 +24,7 @@ use crate::scene::{self, Scene};
 use crate::season::{self, Season};
 use crate::secrets;
 use crate::stop::Stop;
-use crate::story::{self, Who, CHAPTERS};
+use crate::story::{self, Meeting, Who, CHAPTERS, LETTERS, VISITS};
 use crate::theme::{self, Surface, THEMES};
 use glam::{vec2, Vec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -61,10 +64,33 @@ enum Screen {
     Finds,
     /// The room where the mended things stand.
     Room,
+    /// The van from inside, to decorate it with presents.
+    Van,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode { Story(usize), Free(usize), Look(usize) }
+enum Mode {
+    Story(usize),
+    /// Something on the way between two chapters, see `story::VISITS`.
+    Visit(usize),
+    Free(usize),
+    Look(usize),
+}
+
+impl Mode {
+    /// A part of the journey, with somebody who talks.
+    fn tale(self) -> bool {
+        matches!(self, Mode::Story(_) | Mode::Visit(_))
+    }
+}
+
+/// What the player knows about a fault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Known { No, Seen, Heard }
+
+/// A postcard that lies on the counter: its number, since when, and since when it flies to the others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Post { letter: usize, since: f32, away: Option<f32> }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Start { New, Again, Resume }
@@ -188,6 +214,14 @@ pub struct App {
     /// Seconds since the screen was opened: things on it appear one after another.
     since: f32,
     faults: Vec<(String, Fault)>,
+    /// Which of `faults` were found already.
+    known: Vec<Known>,
+    ear: Ear,
+    /// What the ear has just found, and for how long that is shown.
+    news: (String, f32),
+    post: Option<Post>,
+    /// The present that gets another place in the van.
+    present: Option<usize>,
     /// A repair that was put aside, see `keep_work`.
     work: String,
     /// The tool shown at the top, and how visible it is.
@@ -197,11 +231,15 @@ pub struct App {
     pub speaking: bool,
 }
 
+/// Numbers of the pictures of presents and postcards; objects and wares come before them.
+const GIFTS: usize = 1200;
+const CARDS: usize = 1300;
+
 /// Seconds after which only the cat still moves now and then.
 const RESTLESS: f32 = 45.0;
 
 /// Where the object belongs, its faults and the state of its parts.
-type Kept<'a> = (Mode, Vec<(String, Fault)>, &'a str);
+struct Kept<'a> { mode: Mode, faults: Vec<(String, Fault)>, known: Vec<Known>, state: &'a str }
 
 impl App {
     /// `locale` is a language code such as "ru", `save` what `take_save` returned earlier.
@@ -229,7 +267,7 @@ impl App {
             curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None, room: Room::default(), wages: (0, 0.0),
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
-            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, stage: Stage::Admire, seal: Seal::default(), logo: Intro::default(), road: Road::default(), stop: Stop::default(), ride: 0.0, seen: num("road", 0.0) > 0.0, after: Next::Title, hero: (0.0, 0.0), unsaid: false, said: 0.0, since: 9.0, faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
+            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, stage: Stage::Admire, seal: Seal::default(), logo: Intro::default(), road: Road::default(), stop: Stop::default(), ride: 0.0, seen: num("road", 0.0) > 0.0, after: Next::Title, hero: (0.0, 0.0), unsaid: false, said: 0.0, since: 9.0, faults: vec![], known: vec![], ear: Ear::default(), news: (String::new(), 0.0), post: None, present: None, work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
         }
     }
 
@@ -307,13 +345,14 @@ impl App {
         match (self.screen, self.sheet) {
             (_, Some(Sheet::Pause | Sheet::Note)) => self.sheet = None,
             (Screen::Title, _) => return false,
+            (Screen::Work, None) if self.ear.on => self.ear = Ear::default(),
             (Screen::Work, None) => self.sheet = Some(Sheet::Pause),
             (Screen::Show, None) if self.palette.open => self.palette.open = false,
             (Screen::Show, None) => self.admired(),
             (Screen::Finds, _) => self.go(Screen::Shelf),
             (Screen::Shelf, _) => self.go(Screen::Title),
             (Screen::Room, _) if self.room.shop => self.room.shop = false,
-            (Screen::Room, _) => self.go(Screen::Title),
+            (Screen::Room | Screen::Van, _) => self.go(Screen::Title),
             // The game goes on where the film would have led to.
             (Screen::Road(_), _) => self.arrive(),
             _ => self.leave(),
@@ -328,6 +367,7 @@ impl App {
     /// Called when the app goes to the background.
     pub fn suspend(&mut self) {
         self.bench.cancel();
+        self.ear = Ear::default();
         self.fingers.clear();
         self.touches.clear();
         self.keep_work();
@@ -398,6 +438,20 @@ impl App {
 
     /// Drives to the place of a chapter.
     fn travel(&mut self, chapter: usize) {
+        if let Some(v) = story::due(chapter, |id| self.keep.visits.contains(id)).filter(|_| self.seen) {
+            // Something happens first.
+            let to = Next::Open(Mode::Visit(v), Start::New);
+            self.after = to;
+            let halt = VISITS[v].van && VISITS[v].before == chapter;
+            self.pass(if halt { Next::Go(Screen::Road(Ride::Halt(chapter - 1, chapter))) } else { to });
+            return;
+        }
+        if chapter >= CHAPTERS.len() {
+            self.pass(Next::Title);
+            return;
+        }
+        // The van has just been mended halfway.
+        let rest = matches!(self.mode, Mode::Visit(v) if VISITS[v].van && VISITS[v].before == chapter);
         let to = Next::Open(Mode::Story(chapter), Start::New);
         if !self.seen {
             self.choose(to);
@@ -409,7 +463,7 @@ impl App {
             self.pass(Next::Go(Screen::Road(Ride::Film)));
         } else {
             self.after = to;
-            self.pass(Next::Go(Screen::Road(Ride::Trip(chapter - 1, chapter))));
+            self.pass(Next::Go(Screen::Road(if rest { Ride::Rest(chapter - 1, chapter) } else { Ride::Trip(chapter - 1, chapter) })));
         }
     }
 
@@ -431,7 +485,7 @@ impl App {
 
     /// Goes on with the repair that was put aside.
     pub fn carry_on(&mut self) {
-        if let Some(mode) = self.kept().map(|k| k.0) {
+        if let Some(mode) = self.kept().map(|k| k.mode) {
             self.pass(Next::Open(mode, Start::Resume));
         }
     }
@@ -448,26 +502,28 @@ impl App {
         if !matches!(self.screen, Screen::Work) || self.bench.alive.is_some() || !begun {
             return;
         }
-        let mode = match self.mode { Mode::Story(c) => format!("story|{c}"), _ => "free|0".into() };
-        let faults: Vec<_> = self.faults.iter().map(|(p, f)| format!("{p}:{f:?}")).collect();
+        let mode = match self.mode { Mode::Story(c) => format!("story|{c}"), Mode::Visit(v) => format!("visit|{}", VISITS[v].talk.id), _ => "free|0".into() };
+        let faults: Vec<_> = self.faults.iter().zip(&self.known).map(|((p, f), k)| format!("{p}:{f:?}{}", match k { Known::No => "", Known::Seen => "!", Known::Heard => "*" })).collect();
         self.work = format!("{mode}|{}|{}|{}", r.level.id, faults.join(","), r.save());
         self.save = true;
     }
 
     /// The repair that was put aside.
     fn kept(&self) -> Option<Kept<'_>> {
-        const ALL: [Fault; 11] = [Fault::Worn, Fault::Dirty, Fault::Cracked, Fault::Loose, Fault::Dry, Fault::Joint, Fault::Slack, Fault::Hole, Fault::Slipped, Fault::Unwound, Fault::Detuned];
         let f: Vec<&str> = self.work.split('|').collect();
         let [kind, chapter, id, faults, state] = f[..] else { return None };
         let level = levels::index(id)?;
         let parts = levels::ALL[level]().parts;
+        let known = faults.split(',').map(|f| if f.ends_with('*') { Known::Heard } else if f.ends_with('!') { Known::Seen } else { Known::No }).collect();
         let faults: Option<Vec<(String, Fault)>> = faults.split(',').map(|f: &str| {
             let (p, f) = f.split_once(':')?;
             parts.iter().find(|q| q.id == p)?;
-            Some((p.to_string(), *ALL.iter().find(|a: &&Fault| format!("{a:?}") == f)?))
+            Some((p.to_string(), Fault::named(f.trim_end_matches(['*', '!']))?))
         }).collect();
-        let mode = if kind == "story" { Mode::Story(chapter.parse::<usize>().ok().filter(|c| CHAPTERS.get(*c).is_some_and(|c| c.level == id))?) } else { Mode::Free(level) };
-        Some((mode, faults?, state))
+        let mode = if kind == "visit" {
+            Mode::Visit(VISITS.iter().position(|v| v.talk.id == chapter && v.talk.level == id)?)
+        } else if kind == "story" { Mode::Story(chapter.parse::<usize>().ok().filter(|c| CHAPTERS.get(*c).is_some_and(|c| c.level == id))?) } else { Mode::Free(level) };
+        Some(Kept { mode, faults: faults?, known, state })
     }
 
     /// Mood and table of what is on the bench.
@@ -533,10 +589,95 @@ impl App {
         self.say = Some(String::new());
     }
 
-    fn speak(&mut self, chapter: usize, outro: bool, line: usize) {
-        let c = &CHAPTERS[chapter];
-        let who = if outro { c.outro } else { c.intro }[line].0;
-        self.say = Some(format!("voice/{}/{}.ogg", LANGUAGES[self.settings.lang].code, story::line_id(c, outro, line, (who == Who::You).then_some(self.settings.woman))));
+    /// The conversation that belongs to what is on the bench.
+    fn meeting(&self) -> Option<Meeting> {
+        match self.mode {
+            Mode::Story(c) => Some(Meeting::chapter(c)),
+            Mode::Visit(v) => Some(VISITS[v].talk),
+            _ => None,
+        }
+    }
+
+    fn speak(&mut self, outro: bool, line: usize) {
+        let Some(m) = self.meeting() else { return };
+        let who = m.lines(outro)[line].0;
+        self.say = Some(format!("voice/{}/{}.ogg", LANGUAGES[self.settings.lang].code, story::line_id(m.id, outro, line, (who == Who::You).then_some(self.settings.woman))));
+        if story::line_id(m.id, outro, line, None) == "radio-out-3" {
+            // The song of Leon, from the radio.
+            self.cues.push(Cue::Voice(Voice::Song));
+        }
+    }
+
+    /// Who speaks and what, in the language of the player. The hero remembers how a thing was painted.
+    fn words(&self, m: &Meeting, outro: bool, line: usize) -> Option<(Who, String)> {
+        let (who, text) = *m.lines(outro).get(line)?;
+        let memory = if let Mode::Visit(v) = self.mode { VISITS[v].memory } else { None };
+        let (Some([painted, plain]), true) = (memory, text.is_empty()) else { return Some((who, self.lang.t(text).to_string())) };
+        let paint = self.keep.looks.get(m.level).and_then(|l| l.paint).and_then(paint::colour_name);
+        Some((who, paint.map_or_else(|| self.lang.t(plain).to_string(), |c| self.lang.with(painted, c))))
+    }
+
+    /// Whoever takes a part out or begins to work on it has found it as well.
+    fn notice(&mut self) {
+        let r = &self.bench.repair;
+        let hint = match self.bench.hint { Some(Action::Rub(i)) => Some(r.items[i].part), Some(Action::Remove(s) | Action::Install(_, s)) => Some(s), _ => None };
+        for ((part, f), known) in self.faults.iter().zip(&mut self.known).filter(|k| *k.1 == Known::No) {
+            let Some(s) = r.level.parts.iter().position(|p| p.id == *part) else { continue };
+            let out = r.slots[s].item.is_none() && *f != Fault::Loose || *f == Fault::Loose && r.slots[s].item.is_some();
+            let begun = r.items.iter().any(|i| i.part == s && (i.scrapped || i.spots.iter().any(|v| *v > 0.0)));
+            if out || begun || hint == Some(s) {
+                *known = Known::Seen;
+            }
+        }
+    }
+
+    /// Listens where the finger is.
+    fn listen(&mut self, dt: f32) -> bool {
+        self.news.1 = (self.news.1 - dt).max(0.0);
+        if self.screen != Screen::Work || self.sheet.is_some() || self.bench.alive.is_some() {
+            self.ear = Ear::default();
+            return false;
+        }
+        self.notice();
+        let near = self.ear.at.and_then(|p| {
+            let parts = &self.bench.repair.level.parts;
+            let unknown = self.faults.iter().enumerate().filter(|(i, _)| self.known[*i] == Known::No).filter_map(|(i, f)| Some((i, parts.iter().position(|p| p.id == f.0)?, f.1)));
+            self.bench.hear(p * self.canvas.s, unknown)
+        });
+        let (play, sure) = self.ear.update(dt, near.map(|(i, f, d)| (i, f, d / self.canvas.s)));
+        if let Some((sound, loud)) = play {
+            self.cues.push(Cue::Listen(sound, loud));
+        }
+        if let Some(i) = sure {
+            self.hear(i);
+        }
+        self.ear.on || self.news.1 > 0.0
+    }
+
+    /// The ear has found a fault.
+    fn hear(&mut self, i: usize) {
+        self.known[i] = Known::Heard;
+        let (part, f) = &self.faults[i];
+        if let Some(s) = self.bench.repair.level.parts.iter().position(|p| p.id == *part) {
+            let name = self.lang.t(self.bench.repair.level.parts[s].name).to_lowercase();
+            self.news = (format!("{}: {name}. {}", self.lang.t(ear::Sound::of(*f).text()), self.lang.t(note::verb(*f))), 3.2);
+            self.bench.point_out(s);
+        }
+        self.cues.push(Cue::Healed);
+        if !self.known.contains(&Known::No) {
+            let all = self.known.iter().all(|k| *k == Known::Heard);
+            self.news = (if all { self.lang.with("Everything found by ear! +{} coins", &ear::BONUS.to_string()) } else { self.lang.t("Everything found").to_string() }, 4.0);
+            if all {
+                self.keep.coins += ear::BONUS;
+                self.save = true;
+            }
+            self.ear = Ear::default();
+        }
+    }
+
+    /// The music makes room for the ear.
+    pub fn listening(&self) -> bool {
+        self.ear.on
     }
 
     /// An object with the paint and the sticker the player gave it.
@@ -571,6 +712,7 @@ impl App {
             Some((mode, start)) => {
                 let i = match mode {
                     Mode::Story(c) => levels::index(CHAPTERS[c].level).expect("level of the chapter"),
+                    Mode::Visit(v) => levels::index(VISITS[v].talk.level).expect("level of the visit"),
                     Mode::Free(i) | Mode::Look(i) => i,
                 };
                 let mut level = self.level(i);
@@ -580,16 +722,21 @@ impl App {
                     level = levels::ALL[i]();
                     paint::apply(&mut level, &look);
                 }
-                let kept = if start == Start::Resume { self.kept().map(|k| (k.1, k.2.to_string())) } else { None };
+                let kept = if start == Start::Resume { self.kept().map(|k| (k.faults, k.known, k.state.to_string())) } else { None };
+                self.known.clear();
                 self.faults = match (mode, kept) {
-                    (_, Some(k)) => { state = Some(k.1); k.0 }
+                    (_, Some(k)) => { state = Some(k.2); self.known = k.1; k.0 }
+                    (Mode::Visit(v), _) => VISITS[v].faults.iter().map(|f| (f.0.to_string(), f.1)).collect(),
                     (Mode::Look(_), _) => vec![],
                     (Mode::Story(_), _) => level.faults.iter().map(|f| (f.0.to_string(), f.1)).collect(),
                     (Mode::Free(_), _) if start == Start::Again => std::mem::take(&mut self.faults),
                     (Mode::Free(_), _) => random_faults(&level, &mut self.rng),
                 };
                 let f: Vec<_> = self.faults.iter().map(|f| (f.0.as_str(), f.1)).collect();
-                let mut b = Bench::new(level, &f);
+                // The first customer tells everything, later the player listens.
+                self.known.resize(f.len(), if mode == Mode::Story(0) { Known::Seen } else { Known::No });
+                let past = self.keep.past.get(level.id).filter(|_| matches!(mode, Mode::Visit(_)));
+                let mut b = Bench::again(level, &f, past.map_or(&[], Vec::as_slice));
                 if let Some(s) = &state {
                     b.repair.load(s);
                 }
@@ -612,6 +759,9 @@ impl App {
         self.paint();
         self.win_at = None;
         self.found = None;
+        self.post = None;
+        self.ear = Ear::default();
+        self.news.1 = 0.0;
         match to {
             None => self.go(Screen::Title),
             Some((mode, _)) => {
@@ -620,10 +770,14 @@ impl App {
                 if let Mode::Look(_) = mode {
                     self.bench.play_again();
                     self.go(Screen::Show);
-                } else if let (Mode::Story(c), None) = (mode, state) {
+                } else if let (Some(m), None) = (self.meeting(), state) {
                     self.bench.locked = true;
                     self.go(Screen::Talk { outro: false, line: 0 });
-                    self.stop.enter(c, false);
+                    self.stop.chapter = self.chapter;
+                    self.stop.enter(m, false);
+                    if let Mode::Story(c) = mode {
+                        self.post = LETTERS.iter().position(|l| l.before == c).map(|letter| Post { letter, since: 0.0, away: None });
+                    }
                     self.unsaid = true;
                 } else {
                     self.go(Screen::Work);
@@ -648,7 +802,7 @@ impl App {
             self.room.update(dt, self.keep.coins);
             busy = true;
         }
-        busy |= self.visit(dt);
+        busy |= self.visit(dt) | self.listen(dt);
         self.finishing(dt);
         self.cues.append(&mut self.bench.cues);
         self.look_inside();
@@ -674,7 +828,7 @@ impl App {
     /// When nothing needs a new picture at once: seconds until the cat and the weather would like one.
     /// They go on slowly for a while, then only the cat stirs now and then, and at last everything rests.
     pub fn nap(&self) -> Option<f32> {
-        if matches!(self.screen, Screen::Hero | Screen::Road(_) | Screen::Talk { .. } | Screen::Note) && self.rest < 600.0 {
+        if matches!(self.screen, Screen::Hero | Screen::Road(_) | Screen::Talk { .. } | Screen::Note | Screen::Van) && self.rest < 600.0 {
             // People breathe and blink.
             return Some(0.033);
         }
@@ -738,8 +892,9 @@ impl App {
 
     fn turn_to(&mut self, screen: Screen) {
         match screen {
-            Screen::Talk { outro: true, .. } => if let Mode::Story(c) = self.mode {
-                self.stop.enter(c, true);
+            Screen::Talk { outro: true, .. } => if let Some(m) = self.meeting() {
+                self.stop.chapter = self.chapter;
+                self.stop.enter(m, true);
                 self.said = 0.0;
             },
             Screen::Work => self.bench.locked = false,
@@ -747,6 +902,11 @@ impl App {
                 self.scroll = (0.0, 0.0);
                 self.room.enter(&self.keep);
                 (self.room.shop, self.room.page) = (true, 2);
+            }
+            Screen::Van => {
+                self.stop.chapter = self.chapter;
+                self.stop.furnish(self.chapter.saturating_sub(1));
+                self.present = None;
             }
             _ => {}
         }
@@ -767,27 +927,38 @@ impl App {
                 self.hero.1.abs() > 0.02
             }
             Screen::Talk { outro, line } => {
-                let Mode::Story(c) = self.mode else { return false };
+                let Some(m) = self.meeting() else { return false };
+                if let Some(p) = &mut self.post {
+                    // The customer comes when the postcard has been read.
+                    p.since += dt;
+                    if let Some(a) = &mut p.away {
+                        *a += dt;
+                    }
+                    if p.away.is_some_and(|a| a > 0.45) {
+                        self.post = None;
+                        self.cues.push(Cue::Snap);
+                    }
+                    return true;
+                }
                 let was = self.stop.ready();
                 self.stop.update(dt, &mut self.cues);
                 if self.unsaid && self.stop.ready() {
                     self.unsaid = false;
-                    self.speak(c, false, 0);
+                    self.speak(false, 0);
                 }
                 if !was && self.stop.ready() {
                     // Now the first words appear.
                     self.screen_k = 0.0;
                     self.said = 0.0;
                 }
-                let lines = if outro { CHAPTERS[c].outro } else { CHAPTERS[c].intro };
                 if self.sheet.is_none() {
-                    if let Some((who, text)) = lines.get(line) {
-                        self.stop.say(*who, story::line_id(&CHAPTERS[c], outro, line, None), text);
+                    if let Some((who, text)) = self.words(&m, outro, line) {
+                        self.stop.say(who, story::line_id(m.id, outro, line, None), &text);
                     }
                 }
                 !self.stop.ready() || self.said < 3.0 || self.stop.speaking()
             }
-            Screen::Note => {
+            Screen::Note | Screen::Van => {
                 self.stop.update(dt, &mut self.cues);
                 self.since < 3.0
             }
@@ -826,6 +997,14 @@ impl App {
         if self.mode == Mode::Story(self.chapter) {
             self.chapter += 1;
         }
+        if let Mode::Visit(v) = self.mode {
+            self.keep.visits.insert(VISITS[v].talk.id.to_string());
+        }
+        // What was glued or patched stays that way until the part is replaced.
+        let mut past = self.keep.past.remove(level.id).unwrap_or_default();
+        past.retain(|p| faults.iter().all(|f| f.0 != p.0));
+        past.extend(self.faults.iter().filter(|f| matches!(f.1, Fault::Cracked | Fault::Hole)).cloned());
+        self.keep.past.insert(level.id.to_string(), past);
         self.work.clear();
         self.save = true;
         self.stage = Stage::Paint;
@@ -894,13 +1073,13 @@ impl App {
     /// The player has looked at the mended object long enough.
     fn admired(&mut self) {
         match self.mode {
-            Mode::Story(c) if self.curtain.is_none() => {
+            Mode::Story(_) | Mode::Visit(_) if self.curtain.is_none() => {
                 self.bench.drop_coat();
                 self.bench.locked = true;
                 self.pass(Next::Go(Screen::Talk { outro: true, line: 0 }));
-                self.speak(c, true, 0);
+                self.speak(true, 0);
             }
-            Mode::Story(_) => {}
+            Mode::Story(_) | Mode::Visit(_) => {}
             Mode::Free(_) => {
                 self.bench.drop_coat();
                 self.stage = Stage::Admire;
@@ -950,7 +1129,15 @@ impl App {
                         self.scroll.1 = 0.0;
                         let over = self.over_interface(p);
                         self.on_bench = free && !over;
-                        if self.on_bench {
+                        let at = p - vec2(0.0, ear::LIFT);
+                        if self.on_bench && self.ear.on {
+                            if self.bench.touches(px) || self.bench.touches(at * self.canvas.s) {
+                                self.ear.at = Some(at);
+                                self.on_bench = false;
+                            } else {
+                                self.bench.hold(px);
+                            }
+                        } else if self.on_bench {
                             self.bench.down(px);
                         }
                         // Buttons get to see every press, even if the finger is up again before the next frame.
@@ -966,6 +1153,9 @@ impl App {
                     if self.fingers.len() == 1 {
                         let step = p - ptr.pos;
                         ptr.pos = p;
+                        if let Some(at) = &mut self.ear.at {
+                            *at = p - vec2(0.0, ear::LIFT);
+                        }
                         if let Some((start, moving)) = &mut self.dragging {
                             if *moving || start.distance(p) > 8.0 {
                                 *moving = true;
@@ -993,6 +1183,7 @@ impl App {
                         ptr.released = kind == Touch::Up;
                         self.dragging = None;
                         self.slider = None;
+                        self.ear.at = None;
                         if self.on_bench {
                             if kind == Touch::Up { self.bench.up() } else { self.bench.cancel() }
                         }
@@ -1023,7 +1214,7 @@ impl App {
             }
             return wide.grow(6.0).contains(p) || self.palette.open && paint::Panel::area(&self.canvas, done).contains(p);
         }
-        self.name_card(&self.canvas).contains(p) || p.y < s.y + 66.0 && (p.x < s.x + 70.0 || p.x > s.x + s.w - 126.0)
+        self.ear_button().is_some_and(|e| e.distance(p) < 30.0) || self.name_card(&self.canvas).contains(p) || p.y < s.y + 66.0 && (p.x < s.x + 70.0 || p.x > s.x + s.w - 126.0)
     }
 
     fn set_mood(&mut self, mood: Option<usize>) {
@@ -1054,8 +1245,17 @@ impl App {
             self.logo.release(&mut gfx);
         }
         let dark = self.settings.dark;
+        if self.screen == Screen::Van || self.sheet == Some(Sheet::Win) {
+            if let Some(i) = (0..gifts::ALL.len()).find(|i| !gfx.has_picture(GIFTS + i)) {
+                room::picture_of(&mut gfx, &(gifts::ALL[i].shapes)(), GIFTS + i, 0.3, -0.35);
+                self.dirty = true;
+            }
+        }
+        if let Some(p) = self.post.filter(|p| !gfx.has_picture(CARDS + p.letter)) {
+            room::picture_of(&mut gfx, &(places::ALL[LETTERS[p.letter].place].things)(), CARDS + p.letter, 0.2, 0.0);
+        }
         let on_the_road = matches!(self.screen, Screen::Hero | Screen::Road(_));
-        let at_the_window = matches!(self.screen, Screen::Talk { .. } | Screen::Note);
+        let at_the_window = matches!(self.screen, Screen::Talk { .. } | Screen::Note | Screen::Van);
         if !on_the_road {
             self.road.release(&mut gfx);
         }
@@ -1064,6 +1264,7 @@ impl App {
         }
         if on_the_road {
             let ride = if let Screen::Road(r) = self.screen { r } else { Ride::Choice(self.hero.0) };
+            self.road.hub = self.keep.looks.get("wheel").and_then(|l| l.paint);
             self.road.draw(&mut gfx, self.size, dark, self.settings.woman, ride, self.ride);
         } else if at_the_window {
             self.stop.draw(&mut gfx, self.size, dark, beside(&self.canvas), &self.keep);
@@ -1105,7 +1306,11 @@ impl App {
             Screen::Road(ride) => self.road(&mut c, ride),
             Screen::Note => self.note(&mut c),
             Screen::Talk { .. } if self.sheet_k > 0.0 => {}
-            Screen::Talk { outro, line } => self.talk(&mut c, outro, line),
+            Screen::Talk { outro, line } => {
+                self.talk(&mut c, outro, line);
+                self.postcard(&mut c, &gfx);
+            }
+            Screen::Van => self.decorate(&mut c, &gfx),
             Screen::Work => self.work(&mut c),
             Screen::Show => self.show(&mut c),
             Screen::Shelf => self.shelf(&mut c, &gfx),
@@ -1124,7 +1329,7 @@ impl App {
             f.draw(&mut c, &self.lang, self.mood().accent);
         }
         if self.sheet_k > 0.0 {
-            self.sheets(&mut c);
+            self.sheets(&mut c, &gfx);
         } else if self.check.as_ref().is_some_and(|k| *k != Check::Looking) {
             self.check = Some(Check::Idle);
         }
@@ -1220,15 +1425,16 @@ impl App {
             }
             c.text(Face::Heading, size, x, y, align, w, PAPER, 1.0);
         }
-        let kept = self.kept().map(|k| k.0);
+        let kept = self.kept().map(|k| k.mode);
         let resume = kept.map(|_| self.lang.with("Carry on: {}", levels::ALL[levels::index(self.work.split('|').nth(2).unwrap_or("")).unwrap_or(0)]().name));
-        let own = matches!(kept, Some(Mode::Story(_)));
+        let own = kept.is_some_and(Mode::tale);
         let mut all = title_buttons(c, resume.is_some() && !own);
         // From below, one after another.
-        for (r, i) in all.iter_mut().zip([1.0, 2.0, 4.0, 0.0, 3.0]) {
+        for (r, i) in all.iter_mut().zip([1.0, 2.0, 5.0, 0.0, 4.0, 3.0]) {
             r.y += (1.0 - spring((self.since - 0.05 - i * 0.055) / 0.42)) * 70.0;
         }
-        let [story, shop, cog, extra, home] = all;
+        let [story, shop, cog, extra, home, van] = all;
+        let waiting = self.chapter >= CHAPTERS.len() && story::due(self.chapter, |id| self.keep.visits.contains(id)).is_some();
         if let (Some(label), false) = (&resume, own) {
             if self.button_raw(c, 4, extra, label, true) {
                 self.carry_on();
@@ -1236,6 +1442,8 @@ impl App {
         }
         let label = if let (Some(label), true) = (&resume, own) {
             label.clone()
+        } else if waiting {
+            self.lang.t("Somebody is waiting for you").to_string()
         } else if self.chapter >= CHAPTERS.len() {
             self.lang.t("Read the story again").to_string()
         } else if self.chapter == 0 {
@@ -1248,7 +1456,7 @@ impl App {
                 self.carry_on();
                 return;
             }
-            self.travel(if self.chapter >= CHAPTERS.len() { 0 } else { self.chapter });
+            self.travel(if self.chapter >= CHAPTERS.len() && !waiting { 0 } else { self.chapter });
         }
         if self.button(c, 2, shop, "Workshop", false) {
             self.go(Screen::Shelf);
@@ -1259,16 +1467,18 @@ impl App {
             self.scroll = (0.0, 0.0);
             self.room.enter(&self.keep);
         }
+        if self.icon(c, 7, van.center(), Icon::Van) {
+            self.pass(Next::Go(Screen::Van));
+        }
         if self.icon(c, 3, cog.center(), Icon::Settings) {
             self.sheet = Some(Sheet::Pause);
         }
     }
 
     fn talk(&mut self, c: &mut Canvas, outro: bool, line: usize) {
-        let Mode::Story(ch) = self.mode else { return };
-        let chapter = &CHAPTERS[ch];
-        let lines = if outro { chapter.outro } else { chapter.intro };
-        let (who, text) = lines[line.min(lines.len() - 1)];
+        let Some(m) = self.meeting().filter(|_| self.post.is_none()) else { return };
+        let lines = m.lines(outro);
+        let Some((who, text)) = self.words(&m, outro, line.min(lines.len() - 1)) else { return };
         let s = c.safe;
         let k = ease(self.screen_k);
         if !self.stop.ready() {
@@ -1288,22 +1498,26 @@ impl App {
         let left = if beside { s.x + 12.0 } else { s.x + (s.w - w) * 0.5 };
         if line == 0 && !outro {
             c.alpha = k;
-            let head = format!("{} · {}", self.lang.with("Chapter {}", &(ch + 1).to_string()), self.lang.t(chapter.place));
-            let title = self.lang.t(chapter.title);
+            let what = match self.mode {
+                Mode::Visit(v) if VISITS[v].van => self.lang.t("A breakdown on the way").to_string(),
+                Mode::Visit(_) => self.lang.t("Under guarantee").to_string(),
+                _ => self.lang.with("Chapter {}", &(m.place + 1).to_string()),
+            };
+            let head = format!("{what} · {}", self.lang.t(CHAPTERS[m.place].place));
+            let title = self.lang.t(m.title);
             let size = c.fit(Face::Heading, 32.0, if beside { w - 52.0 } else { s.w - 76.0 }, title);
             let card = c.width(Face::Heading, size, title).max(c.width(Face::Body, 13.0, &head)) + 52.0;
-            let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, if beside { s.y + 8.0 } else { s.y + s.h - 100.0 }, card, 78.0);
+            let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, if beside { s.y + 8.0 } else if who == Who::You { s.y + 74.0 } else { s.y + s.h - 100.0 }, card, 78.0);
             c.shadow(r, 20.0, 12.0, 0.2);
             c.rrect(r, 20.0, c.look.paper, 1.0);
             c.text(Face::Body, 13.0, r.center().x, r.y + 25.0, 0.5, &head, c.look.soft, 1.0);
             c.text(Face::Heading, size, r.center().x, r.y + 57.0, 0.5, title, c.look.ink, 1.0);
         }
         c.alpha = 1.0;
-        let text = self.lang.t(text);
         // Above a crowd there is more room to the sides than up.
         let title = left + w;
         let w = if beside && self.stop.crowd() && who != Who::You { w * 1.3 } else { w };
-        let words = c.wrap(Face::Body, 17.0, w - 44.0, text);
+        let words = c.wrap(Face::Body, 17.0, w - 44.0, &text);
         let h = words.len() as f32 * 17.0 * 1.36 + 58.0;
         // It pops out of the mouth of whoever speaks. The hero stands on this side of the counter.
         let head = self.stop.head(who).map(|h| h.map(|p| p / c.s));
@@ -1374,7 +1588,7 @@ impl App {
             if line + 1 < lines.len() && !skipped {
                 self.screen = Screen::Talk { outro, line: line + 1 };
                 self.said = 0.0;
-                self.speak(ch, outro, line + 1);
+                self.speak(outro, line + 1);
             } else if outro {
                 self.hush();
                 self.stop.take();
@@ -1407,7 +1621,7 @@ impl App {
         let over = self.screen == Screen::Work;
         let beside = beside(c) && !over;
         let w = if beside { (s.w * 0.5 - 90.0).clamp(260.0, 420.0) } else { (s.w - 28.0).min(440.0) };
-        let mut all = note::tasks(&self.bench.repair, &self.faults, &self.lang);
+        let mut all = note::tasks(&self.bench.repair, &self.faults, &self.known.iter().map(|k| *k != Known::No).collect::<Vec<_>>(), &self.lang);
         all.extend(["Paint it afresh", "Put on our guarantee sticker"].map(|verb| note::Task { verb, parts: String::new(), done: false }));
         let h = note::height(c, w, &all, &self.lang) + 72.0;
         let fit = ((s.h - 30.0) / h).min(1.0);
@@ -1472,11 +1686,13 @@ impl App {
     fn road(&mut self, c: &mut Canvas, ride: Ride) {
         let s = c.safe;
         let t = self.ride;
-        if let Ride::Trip(_, to) = ride {
-            let k = spring((t - 0.35) / 0.5);
-            let place = self.lang.t(CHAPTERS[to].place);
+        if let Ride::Trip(_, to) | Ride::Halt(_, to) | Ride::Rest(_, to) = ride {
+            // Another sign when the van stops suddenly.
+            let stuck = matches!(ride, Ride::Halt(..)) && t > 1.75;
+            let k = spring(if stuck { (t - 1.75) / 0.35 } else { (t - 0.35) / 0.5 });
+            let place = self.lang.t(if stuck { "What was that?" } else { CHAPTERS[to].place });
             let size = c.fit(Face::Heading, 34.0, s.w - 96.0, place);
-            let next = self.lang.t("Next stop");
+            let next = if stuck { "..." } else { self.lang.t("Next stop") };
             let w = c.width(Face::Heading, size, place).max(c.width(Face::Body, 14.0, next)) + 60.0;
             let r = rect(s.x + (s.w - w) * 0.5, s.y + s.h * 0.1 - (1.0 - k) * 190.0, w, 90.0);
             // A road sign on two posts would hide the van, so it hangs from above.
@@ -1545,6 +1761,7 @@ impl App {
     }
 
     fn work(&mut self, c: &mut Canvas) {
+        let top = self.hint_top();
         let s = c.safe;
         let k = ease(self.screen_k);
         c.alpha = k;
@@ -1554,6 +1771,17 @@ impl App {
             }
             if self.icon(c, 21, vec2(s.x + s.w - 36.0, s.y + 36.0), Icon::Hint) {
                 self.bench.ask_hint();
+            }
+            if let Some(p) = self.ear_button() {
+                if self.ear.on || !self.known.contains(&Known::Heard) && !self.known.contains(&Known::Seen) {
+                    // Nothing is found yet: it calls for attention.
+                    let k = if self.ear.on { 0.5 } else { 0.5 + 0.5 * (self.time * 3.4).sin() };
+                    c.circle(p, 26.0 + 4.0 * k, self.accent(), if self.ear.on { 1.0 } else { 0.35 + 0.35 * k });
+                }
+                if self.icon(c, 24, p, Icon::Ear) {
+                    self.ear = Ear::put(!self.ear.on);
+                    self.bench.hint = None;
+                }
             }
             if self.icon(c, 22, vec2(s.x + s.w - 90.0, s.y + 36.0), Icon::Flip) {
                 self.bench.flip();
@@ -1589,12 +1817,34 @@ impl App {
                 Note::Broken => self.lang.t("This one is broken for good. Take the new one").to_string(),
                 Note::NoPlace => self.lang.t("It does not fit there").to_string(),
             };
-            bubble(c, &text, s.y + 74.0, (left * 4.0).min((2.6 - left) * 8.0).clamp(0.0, 1.0));
+            bubble(c, &text, top, (left * 4.0).min((2.6 - left) * 8.0).clamp(0.0, 1.0));
+        } else if self.news.1 > 0.0 {
+            bubble(c, &self.news.0, top, (self.news.1 * 4.0).min(1.0));
+        } else if self.ear.on {
+            if self.ear.at.is_none() {
+                bubble(c, self.lang.t(ear::TEXTS[5]), top, 1.0);
+            }
         } else if let Some(h) = self.bench.hint.filter(|_| self.tool.1 == 0.0) {
             let text = self.hint_text(h);
-            bubble(c, &text, s.y + 74.0, (self.bench.hint_time * 4.0).min(1.0));
+            bubble(c, &text, top, (self.bench.hint_time * 4.0).min(1.0));
             self.finger(c);
         }
+        if self.ear.at.is_some() && self.sheet.is_none() {
+            let words = self.lang.t(self.ear.sound().text()).to_string();
+            self.ear.draw(c, self.accent(), &words);
+        }
+    }
+
+    /// Upper edge of the hints: on a narrow screen below the ear.
+    fn hint_top(&self) -> f32 {
+        let s = self.canvas.safe;
+        s.y + if self.ear_button().is_some() && s.w < 560.0 { 126.0 } else { 74.0 }
+    }
+
+    /// Where the button for listening is, as long as something is left to be found.
+    fn ear_button(&self) -> Option<Vec2> {
+        let s = self.canvas.safe;
+        (self.known.contains(&Known::No) && self.bench.alive.is_none()).then(|| vec2(s.x + 36.0, s.y + 90.0))
     }
 
     fn hint_text(&self, a: Action) -> String {
@@ -1974,7 +2224,7 @@ impl App {
         c.block(false);
     }
 
-    fn sheets(&mut self, c: &mut Canvas) {
+    fn sheets(&mut self, c: &mut Canvas, gfx: &Gfx) {
         let k = ease(self.sheet_k);
         let sheet = *self.sheet.as_ref().unwrap_or(&self.closing);
         self.closing = sheet;
@@ -1988,7 +2238,7 @@ impl App {
                     self.sheet = None;
                 }
             }
-            Sheet::Win => self.win(c),
+            Sheet::Win => self.win(c, gfx),
             Sheet::Pause => self.pause(c),
         }
         c.shift = Vec2::ZERO;
@@ -1999,47 +2249,227 @@ impl App {
         }
     }
 
-    fn win(&mut self, c: &mut Canvas) {
+    fn win(&mut self, c: &mut Canvas, gfx: &Gfx) {
         let s = c.safe;
-        let story = matches!(self.mode, Mode::Story(_));
+        let story = self.mode.tale();
         let beside = s.w > s.h * 1.3 && s.h < 520.0;
         let w = if beside { (s.w * 0.5 - 122.0).clamp(250.0, 420.0) } else { (s.w - 32.0).min(400.0) };
-        let h = 286.0;
+        let gift = if let Mode::Story(i) = self.mode { Some(i) } else { None };
+        let more = if gift.is_some() { 40.0 } else { 0.0 };
+        let h = 286.0 + more;
         let r = rect(if beside { s.x + 14.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - h - 18.0, w, h);
         c.shadow(r, 28.0, 18.0, 0.3);
         c.rrect(r, 28.0, c.look.paper, 1.0);
         let over = matches!(self.mode, Mode::Story(i) if i + 1 >= CHAPTERS.len());
-        let title = self.lang.t(if over { "The end, for now" } else { "Good as new!" });
+        let title = self.lang.t(match self.mode {
+            _ if over => "The end, for now",
+            Mode::Visit(v) if VISITS[v].van => "The house rolls on!",
+            Mode::Visit(_) => "A guarantee is a guarantee",
+            _ => "Good as new!",
+        });
         let size = c.fit(Face::Heading, 28.0, w - 40.0, title);
         c.text(Face::Heading, size, r.center().x, r.y + 44.0, 0.5, title, c.look.ink, 1.0);
         room::wages(c, &self.lang, rect(r.x, r.y + 60.0, w, 30.0), self.wages.0, self.wages.1);
+        if let Some(g) = gift {
+            // The present of this customer.
+            let k = spring((self.wages.1 - 0.5) / 0.4);
+            let text = self.lang.with("A present: {}", self.lang.t(gifts::ALL[g].name));
+            let size = c.fit(Face::Bold, 15.0, w - 90.0, &text);
+            let x = r.center().x - c.width(Face::Bold, size, &text) * 0.5 - 21.0;
+            let old = c.scale(k.max(0.02), vec2(r.center().x, r.y + 113.0));
+            if gfx.has_picture(GIFTS + g) {
+                c.picture(GIFTS + g, rect(x - 4.0, r.y + 91.0, 44.0, 44.0));
+            }
+            c.text(Face::Bold, size, x + 44.0, r.y + 118.0, 0.0, &text, c.look.ink, 1.0);
+            c.zoom = old;
+        }
+        let r = Rect { y: r.y + more, ..r };
         let main = rect(r.x + 20.0, r.y + 100.0, w - 40.0, 50.0);
-        let second = rect(r.x + 20.0, r.y + 160.0, w - 40.0, 50.0);
+        // On the way there is one button more.
+        let half = (w - 50.0) * 0.5;
+        let second = rect(r.x + 20.0, r.y + 160.0, if story { half } else { w - 40.0 }, 50.0);
+        let last = rect(r.x + 20.0, r.y + 216.0, w - 40.0, 50.0);
         let closing = self.sheet.is_none();
-        if self.button(c, 52, rect(r.x + 20.0, r.y + 216.0, w - 40.0, 50.0), "Tools for coins", false) && !closing {
+        if story && self.button(c, 53, last, "Decorate the van", false) && !closing {
+            self.sheet = None;
+            self.pass(Next::Go(Screen::Van));
+        }
+        let tools = if story { Rect { x: second.x + half + 10.0, ..second } } else { last };
+        if self.button(c, 52, tools, if story { "Tools" } else { "Tools for coins" }, false) && !closing {
             self.sheet = None;
             self.pass(Next::Go(Screen::Room));
         }
         let first = match self.mode {
             Mode::Story(_) if over => "Workshop",
             Mode::Story(_) => "Next chapter",
+            Mode::Visit(_) => "Drive on",
             _ => "Repair something else",
         };
         if self.button(c, 50, main, first, true) && !closing {
             match self.mode {
                 Mode::Story(i) if !over => self.travel(i + 1),
+                Mode::Visit(_) => self.travel(self.chapter),
                 Mode::Story(_) => self.go(Screen::Shelf),
                 _ => self.go(Screen::Shelf),
             }
             self.sheet = None;
         }
-        if self.button(c, 51, second, if story { "To the title screen" } else { "Again, with other faults" }, false) && !closing {
+        if self.button(c, 51, second, if story { "To the title" } else { "Again, with other faults" }, false) && !closing {
             match self.mode {
-                Mode::Story(_) => self.leave(),
+                Mode::Story(_) | Mode::Visit(_) => self.leave(),
                 Mode::Free(i) | Mode::Look(i) => self.start_free(i),
             }
             self.sheet = None;
         }
+    }
+
+    /// A postcard from somebody whose thing was mended.
+    fn postcard(&mut self, c: &mut Canvas, gfx: &Gfx) {
+        let Some(p) = self.post else { return };
+        let (s, l) = (c.safe, &LETTERS[p.letter]);
+        let wide = s.w > s.h * 1.3;
+        let away = p.away.map_or(0.0, |a| ease(a / 0.45));
+        c.alpha = 1.0;
+        c.rrect(rect(-4.0, -4.0, c.size.x + 8.0, c.size.y + 8.0), 0.0, 0x2B1D2E, 0.34 * (p.since * 3.0).min(1.0) * (1.0 - away));
+        let w = if wide { (s.w - 80.0).min(620.0) } else { (s.w - 36.0).min(400.0) };
+        let picture = if wide { vec2(w * 0.42, (s.h - 60.0).min(250.0)) } else { vec2(w - 28.0, (w - 28.0) * 0.62) };
+        let text = self.lang.t(l.text).to_string();
+        let column = if wide { w - picture.x - 58.0 } else { w - 40.0 };
+        let lines = c.wrap(Face::Body, 16.0, column, &text);
+        let written = 58.0 + lines.len() as f32 * 21.0;
+        let h = if wide { (picture.y + 28.0).max(written + 24.0) } else { picture.y + 28.0 + written + 24.0 };
+        let r = rect(s.x + (s.w - w) * 0.5, s.y + (s.h - h) * 0.5 + (1.0 - spring(p.since / 0.5)) * c.size.y * 0.8, w, h);
+        // It flies to the others on the string.
+        let to = vec2(c.size.x * 0.5, c.size.y * 0.74);
+        let old = c.scale(1.0 - 0.92 * away, r.center().lerp(to, away));
+        c.alpha = 1.0 - (away * 2.0 - 1.0).max(0.0);
+        c.shadow(r, 8.0, 18.0, 0.35);
+        c.rrect(r, 8.0, PAPER, 1.0);
+        let place = &places::ALL[l.place];
+        let b = rect(r.x + 14.0, r.y + 14.0, picture.x, picture.y);
+        for i in 0..40 {
+            let k = i as f32 / 40.0;
+            c.rrect(rect(b.x, b.y + b.h * k, b.w, b.h / 40.0 + 0.6), 0.0, theme::blend(place.sky[0], place.sky[1], k), 1.0);
+        }
+        c.circle(vec2(b.x + b.w * 0.8, b.y + b.h * 0.24), b.h * 0.1, 0xFFF3CF, 0.9);
+        c.rrect(rect(b.x, b.y + b.h * 0.78, b.w, b.h * 0.22), 0.0, place.ground, 1.0);
+        if gfx.has_picture(CARDS + p.letter) {
+            let d = (b.h * 1.28).min(b.w);
+            c.picture(CARDS + p.letter, rect(b.center().x - d * 0.5, b.y + b.h * 0.52 - d * 0.5, d, d));
+        }
+        let (x, y) = if wide { (b.x + b.w + 20.0, r.y + 14.0) } else { (r.x + 20.0, b.y + b.h + 8.0) };
+        let place = self.lang.t(CHAPTERS[l.place].place);
+        c.text(Face::Body, 12.5, x, y + 18.0, 0.0, &format!("{} · {place}", self.lang.t("A postcard")), LIGHT.soft, 1.0);
+        let name = self.lang.t(l.from.name());
+        c.text(Face::Heading, c.fit(Face::Heading, 21.0, column - 50.0, name), x, y + 42.0, 0.0, name, INK, 1.0);
+        // The stamp has the little screw on it.
+        let stamp = rect(x + column - 38.0, y + 6.0, 38.0, 42.0);
+        c.rrect(stamp.grow(2.0), 3.0, LIGHT.line, 1.0);
+        c.rrect(stamp, 2.0, 0xE2725B, 1.0);
+        c.circle(stamp.center(), 12.0, 0xD5DCDA, 1.0);
+        for d in [vec2(7.5, 0.0), vec2(0.0, 7.5)] {
+            c.line(stamp.center() - d, stamp.center() + d, 3.4, INK, 1.0);
+        }
+        for (i, line) in lines.iter().enumerate() {
+            let k = ((p.since - 0.45 - i as f32 * 0.12) / 0.3).clamp(0.0, 1.0);
+            c.text(Face::Body, 16.0, x, y + 74.0 + i as f32 * 21.0, 0.0, line, INK, k);
+        }
+        c.zoom = old;
+        c.alpha = 1.0;
+        if c.press(12, rect(0.0, 0.0, c.size.x, c.size.y)).0 && p.away.is_none() && p.since > 0.4 {
+            self.cues.push(Cue::Pick);
+            self.post = Some(Post { away: Some(0.0), ..p });
+        }
+    }
+
+    /// Presents below or beside the window, and places for them in the van.
+    fn decorate(&mut self, c: &mut Canvas, gfx: &Gfx) {
+        let s = c.safe;
+        c.alpha = ease(self.screen_k);
+        let beside = beside(c);
+        let columns = if beside { 4 } else { 6 };
+        let w = if beside { (s.w * 0.5 - 40.0).clamp(250.0, 380.0) } else { (s.w - 20.0).min(520.0) };
+        let cell = (w - 20.0) / columns as f32;
+        let high = if beside { (s.h - 132.0) / 3.0 } else { cell.min(76.0) };
+        let rows = gifts::ALL.len().div_ceil(columns);
+        let h = rows as f32 * high + 54.0;
+        let r = rect(if beside { s.x + 10.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - h - 8.0 + (1.0 - spring(self.since / 0.45)) * h, w, h);
+        let spots: Vec<Vec2> = self.stop.spots.iter().map(|p| *p / c.s).collect();
+        let accent = self.accent();
+        let mut placed = None;
+        for (i, p) in spots.iter().enumerate() {
+            let there = self.keep.van.get(&i).and_then(|id| gifts::of(id));
+            let open = self.present.is_some_and(|g| gifts::fits(g, i));
+            if open {
+                let k = 0.5 + 0.5 * (self.time * 4.0).sin();
+                c.circle(*p, 21.0 + 3.0 * k, PAPER, 0.25);
+                c.arc(*p, 21.0 + 3.0 * k, 0.0, std::f32::consts::TAU, 3.0, accent, 0.95);
+            }
+            if (open || there.is_some()) && c.press(320 + i as u32, rect(p.x - 27.0, p.y - 27.0, 54.0, 54.0)).0 {
+                placed = Some((i, there, open));
+            }
+        }
+        if let Some((i, there, open)) = placed {
+            if let (Some(g), true) = (self.present, open) {
+                // Two presents can change their places.
+                let from = self.keep.van.iter().find(|v| v.1 == gifts::ALL[g].level).map(|v| *v.0);
+                let old = self.keep.van.insert(i, gifts::ALL[g].level.to_string());
+                if let Some(from) = from.filter(|f| *f != i) {
+                    self.keep.van.remove(&from);
+                    if let Some(old) = old {
+                        self.keep.van.insert(from, old);
+                    }
+                }
+                self.present = None;
+                self.cues.push(Cue::Snap);
+            } else {
+                self.present = there;
+                self.keep.van.remove(&i);
+                self.cues.push(Cue::Pick);
+            }
+            self.save = true;
+        }
+        c.shadow(r, 24.0, 14.0, 0.28);
+        c.rrect(r, 24.0, c.look.paper, 1.0);
+        let any = gifts::owned(0, self.chapter);
+        let text = match self.present {
+            Some(g) => format!("{}, {}", self.lang.t(gifts::ALL[g].name), self.lang.with("from: {}", self.lang.t(gifts::ALL[g].from.name()))),
+            None if any => self.lang.t("Choose a present, then a place for it").to_string(),
+            None => self.lang.t("Mend things on the way around the world, and there will be presents").to_string(),
+        };
+        c.text(Face::Bold, c.fit(Face::Bold, 14.5, w - 36.0, &text), r.center().x, r.y + 28.0, 0.5, &text, c.look.ink, 1.0);
+        for (g, gift) in gifts::ALL.iter().enumerate() {
+            let own = gifts::owned(g, self.chapter);
+            let b = rect(r.x + 10.0 + (g % columns) as f32 * cell, r.y + 42.0 + (g / columns) as f32 * high, cell, high);
+            let used = self.keep.van.values().any(|v| v == gift.level);
+            let (tap, held) = c.press(340 + g as u32, b);
+            let back = b.grow(-3.0);
+            c.rrect(back, 14.0, if self.present == Some(g) { accent } else { c.look.line }, if own { 0.9 } else { 0.4 });
+            if !own {
+                c.text(Face::Bold, 18.0, b.center().x, b.center().y + 6.0, 0.5, "?", c.look.soft, 0.7);
+                continue;
+            }
+            let d = back.h.min(back.w) * if held { 0.9 } else { 1.0 };
+            if gfx.has_picture(GIFTS + g) {
+                c.picture(GIFTS + g, rect(b.center().x - d * 0.5, b.center().y - d * 0.5, d, d));
+            }
+            if used {
+                c.circle(vec2(back.x + back.w - 8.0, back.y + 8.0), 5.0, 0x5C9A62, 1.0);
+            }
+            if tap {
+                self.cues.push(Cue::Tap);
+                self.present = if self.present == Some(g) { None } else { Some(g) };
+            }
+        }
+        let title = self.lang.t("Our van").to_string();
+        let card = rect(s.x + 70.0, s.y + 17.0, c.width(Face::Heading, 24.0, &title) + 36.0, 46.0);
+        c.shadow(card, 23.0, 8.0, 0.2);
+        c.rrect(card, 23.0, c.look.paper, 1.0);
+        c.text(Face::Heading, 24.0, card.center().x, card.y + 32.0, 0.5, &title, c.look.ink, 1.0);
+        if self.icon(c, 44, vec2(s.x + 38.0, s.y + 40.0), Icon::Back) {
+            self.leave();
+        }
+        c.alpha = 1.0;
     }
 
     fn pause(&mut self, c: &mut Canvas) {
@@ -2344,10 +2774,44 @@ impl App {
         self.admired();
     }
 
+    /// The sheet after a repair of the journey.
+    pub fn win_chapter(&mut self) {
+        self.finished();
+        self.sheet = Some(Sheet::Win);
+        self.wages.1 = 0.0;
+    }
+
     /// The customer comes back for the mended object of a chapter.
     pub fn end_chapter(&mut self) {
         self.finished();
         self.admired();
+    }
+
+    /// Opens something that happens on the way, by its name.
+    pub fn start_visit(&mut self, id: &str) {
+        let v = VISITS.iter().position(|v| v.talk.id == id).expect("visit");
+        self.pass(Next::Open(Mode::Visit(v), Start::New));
+    }
+
+    pub fn open_van(&mut self, present: Option<usize>) {
+        self.turn_to(Screen::Van);
+        self.present = present;
+    }
+
+    /// Puts the postcard away.
+    pub fn skip_post(&mut self) {
+        self.post = None;
+    }
+
+    /// Puts the ear onto a fault that nobody knows yet, or a little beside it.
+    pub fn put_ear(&mut self, n: usize, beside: Vec2) {
+        if !self.ear.on {
+            self.ear = Ear::put(true);
+        }
+        let Some((_, (part, _))) = self.faults.iter().enumerate().filter(|(i, _)| self.known[*i] == Known::No).nth(n) else { return };
+        if let Some(s) = self.bench.repair.level.parts.iter().position(|p| p.id == *part) {
+            self.ear.at = Some(self.bench.heart(s) / self.canvas.s + beside);
+        }
     }
 
     pub fn open_menu(&mut self) {
@@ -2390,14 +2854,14 @@ fn title_bench() -> Bench {
     b
 }
 
-/// Story, workshop, settings, the unfinished repair, which moves the others only when it is there, and the room.
-fn title_buttons(c: &Canvas, extra: bool) -> [Rect; 5] {
+/// Story, workshop, settings, the unfinished repair, which moves the others only when it is there, the room and the van.
+fn title_buttons(c: &Canvas, extra: bool) -> [Rect; 6] {
     let s = c.safe;
     let tall = c.size.y > c.size.x;
-    let w = if tall { (s.w - 48.0).min(340.0) } else { (s.w * 0.28).min(280.0) };
+    let w = if tall { (s.w - 48.0).min(340.0) } else { (s.w * 0.38).min(304.0) };
     let (x, y) = (if tall { s.x + (s.w - w) * 0.5 } else { s.x + 36.0 }, s.y + s.h - 150.0);
     let first = rect(x, y - 66.0, w, if extra { 56.0 } else { 0.0 });
-    [rect(x, y, w, 56.0), rect(x, y + 68.0, w - 116.0, 52.0), rect(x + w - 50.0, y + 70.0, 48.0, 48.0), first, rect(x + w - 106.0, y + 70.0, 48.0, 48.0)]
+    [rect(x, y, w, 56.0), rect(x, y + 68.0, w - 174.0, 52.0), rect(x + w - 50.0, y + 70.0, 48.0, 48.0), first, rect(x + w - 106.0, y + 70.0, 48.0, 48.0), rect(x + w - 162.0, y + 70.0, 48.0, 48.0)]
 }
 
 fn done_button(c: &Canvas) -> Rect {
@@ -2481,7 +2945,7 @@ fn hand(c: &mut Canvas, p: Vec2, k: f32, a: f32) {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Icon { Pause, Hint, Flip, Settings, Back, Skip, Eye, Brush, Home, Basket }
+pub(crate) enum Icon { Pause, Hint, Flip, Settings, Back, Skip, Eye, Brush, Home, Basket, Ear, Van }
 
 impl Icon {
     pub(crate) fn draw(self, c: &mut Canvas, p: Vec2, col: u32) {
@@ -2510,6 +2974,22 @@ impl Icon {
                     c.line(at(-9.0, y), at(9.0, y), 2.8, col, 1.0);
                     c.circle(at(x, y), 4.2, col, 1.0);
                     c.circle(at(x, y), 1.8, c.look.paper, 1.0);
+                }
+            }
+            Icon::Ear => {
+                c.arc(at(0.5, -2.0), 8.2, -3.5, 0.75, w, col, 1.0);
+                c.line(at(6.4, 3.6), at(2.6, 7.4), w, col, 1.0);
+                c.arc(at(-0.6, 7.0), 3.4, 0.1, 2.7, w, col, 1.0);
+                c.arc(at(0.6, -2.0), 3.6, -3.3, 0.6, 2.6, col, 1.0);
+                c.line(at(3.4, 0.2), at(0.6, 3.2), 2.6, col, 1.0);
+            }
+            Icon::Van => {
+                c.rrect(rect(p.x - 11.5, p.y - 8.0, 23.0, 13.5), 4.0, col, 1.0);
+                c.rrect(rect(p.x - 8.5, p.y - 5.2, 9.0, 4.8), 1.2, c.look.paper, 1.0);
+                c.rrect(rect(p.x + 3.4, p.y - 5.2, 5.4, 4.8), 1.2, c.look.paper, 1.0);
+                for x in [-5.6, 5.6] {
+                    c.circle(at(x, 5.8), 4.6, c.look.paper, 1.0);
+                    c.circle(at(x, 5.8), 3.3, col, 1.0);
                 }
             }
             Icon::Brush => paint::brush(c, p, col, 0xE2725B),
@@ -2558,6 +3038,7 @@ impl crate::theme::Theme {
 
 /// Every text of the interface, so that tests can look for missing translations.
 pub const TEXTS: &[&str] = &[
+    "Somebody is waiting for you", "A breakdown on the way", "Under guarantee", "The house rolls on!", "A guarantee is a guarantee", "Drive on", "A postcard",
     "Read the story again", "Start the story", "Chapter {}", "Workshop", "Still held by: {}", "Not yet, first take care of: {}",
     "This one is broken for good. Take the new one", "It does not fit there", "Drag beside the object to turn it around",
     "Trace the crack to fill it with golden glue", "Wipe the dirt off with the napkin", "Hold your finger on a rusty spot to oil it",
@@ -2567,7 +3048,7 @@ pub const TEXTS: &[&str] = &[
     "Hold the screw to tighten it", "Everything is in place. Tap it to try it out!", "Mended:", "Surprise me", "The end, for now", "Good as new!",
     TITLE, "Next chapter", "Repair something else", "To the title screen", "Again, with other faults", "Tea break", "Settings", "Carry on", "Done", "Start over",
     "Mood", "Music", "Music volume", "Sound volume", "Vibration: on", "Vibration: off", "Dark theme: on", "Dark theme: off", "New version", "Installing the new version",
-    "The update did not work, next time then", "Check for updates", "Looking for a new version", "You have the latest version, {}", "Could not check, try again later", "To work", "Tools for coins",
+    "The update did not work, next time then", "Check for updates", "Looking for a new version", "You have the latest version, {}", "Could not check, try again later", "To work", "Tools for coins", "Tools", "To the title",
 ];
 
 /// People who have a portrait.
@@ -2638,6 +3119,90 @@ mod tests {
         assert_eq!(app.screen, Screen::Road(Ride::Trip(2, 3)));
         run(&mut app, road::TRIP_END + 2.0);
         assert!(app.mode == Mode::Story(3) && app.screen == Screen::Talk { outro: false, line: 0 });
+    }
+
+    #[test]
+    fn the_van_breaks_down_halfway_and_drives_on() {
+        let mut app = App::new("en", "road=1\nchapter=2", 1);
+        app.travel(2);
+        run(&mut app, 2.0);
+        assert_eq!(app.screen, Screen::Road(Ride::Halt(1, 2)));
+        run(&mut app, road::TRIP_END + 2.0);
+        assert!(matches!(app.mode, Mode::Visit(v) if VISITS[v].van) && app.screen == Screen::Talk { outro: false, line: 0 });
+        // It can be put away in the middle.
+        app.skip_talk();
+        (0..12).for_each(|_| { app.auto_step(); });
+        app.keep_work();
+        let known = app.known.clone();
+        let mut app = App::new("en", &app.saved(), 1);
+        let mode = app.kept().expect("kept repair").mode;
+        app.pass(Next::Open(mode, Start::Resume));
+        run(&mut app, 1.0);
+        let k = app.kept().expect("kept repair");
+        assert!(matches!(k.mode, Mode::Visit(_)) && k.known == known);
+        app.finished();
+        assert!(app.keep.visits.len() == 1 && app.chapter == 2);
+        app.travel(2);
+        run(&mut app, 2.0);
+        assert_eq!(app.screen, Screen::Road(Ride::Rest(1, 2)));
+        run(&mut app, road::TRIP_END + 2.0);
+        assert_eq!(app.mode, Mode::Story(2));
+        // The postcard waits until it has been read, then the customer comes.
+        assert!(app.post.is_some());
+        run(&mut app, 3.0);
+        app.post.as_mut().unwrap().away = Some(0.0);
+        run(&mut app, 1.0);
+        assert_eq!(app.post, None);
+    }
+
+    #[test]
+    fn everybody_comes_back_even_to_somebody_who_has_mended_everything() {
+        let mut app = App::new("en", "road=1\nchapter=12\nlooks=lantern:3B4D78:0", 1);
+        for i in 0..VISITS.len() {
+            app.travel(12);
+            run(&mut app, 2.0);
+            let Mode::Visit(v) = app.mode else { panic!("visit {i}") };
+            for (outro, n) in [(false, VISITS[v].talk.intro.len()), (true, VISITS[v].talk.outro.len())] {
+                assert!((0..n).all(|l| app.words(&VISITS[v].talk, outro, l).is_some_and(|w| !w.1.is_empty() && !w.1.contains("{}"))));
+            }
+            app.skip_talk();
+            while app.auto_step() {}
+            assert!(app.bench.repair.done(), "{}", VISITS[v].talk.id);
+            app.finished();
+        }
+        assert_eq!(app.keep.visits.len(), VISITS.len());
+        assert_eq!(App::new("en", &app.saved(), 1).keep, app.keep);
+        app.travel(12);
+        run(&mut app, 2.0);
+        assert_eq!(app.screen, Screen::Title);
+    }
+
+    #[test]
+    fn the_ear_finds_every_fault_and_earns_coins() {
+        for (w, h) in [(1080, 2340), (2340, 1080)] {
+            for level in 0..levels::count() {
+                let mut app = App::new("en", "road=1\nchapter=12", 1);
+                app.resize(w, h, 3.0, [0.0; 4]);
+                app.start_level_with_story_faults(level);
+                app.skip_talk();
+                app.known.fill(Known::No);
+                run(&mut app, 1.0);
+                assert!(app.known.iter().all(|k| *k == Known::No), "level {level}: {:?}", app.known);
+                let coins = app.keep.coins;
+                for _ in 0..app.faults.len() {
+                    let left = app.known.iter().filter(|k| **k == Known::No).count();
+                    for _ in 0..400 {
+                        app.put_ear(0, Vec2::ZERO);
+                        app.frame(1.0 / 60.0);
+                        if app.known.iter().filter(|k| **k == Known::No).count() < left {
+                            break;
+                        }
+                    }
+                    assert!(app.known.iter().filter(|k| **k == Known::No).count() < left, "level {level}: {:?} {:?}", app.faults, app.known);
+                }
+                assert_eq!(app.keep.coins, coins + ear::BONUS, "level {level}: {:?}", app.known);
+            }
+        }
     }
 
     #[test]

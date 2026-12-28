@@ -24,6 +24,8 @@ pub enum Cue {
     ScrewOut, ScrewIn, Ready, Voice(Voice), Win, Oil, Solder, Wind, Tool, Purr,
     /// A spring is pulled, or a radio tuned: how far, from 0 to 1.
     Stretch(f32), Static(f32),
+    /// Heard at the case, and how loud.
+    Listen(crate::ear::Sound, f32),
 }
 
 /// Messages shown on top of the bench.
@@ -250,8 +252,19 @@ fn front_turn(dir: Vec3) -> Quat {
 
 impl Bench {
     pub fn new(level: Level, faults: &[(&str, Fault)]) -> Bench {
+        Bench::again(level, faults, &[])
+    }
+
+    /// An object that was mended before: the golden glue and the patches of the last time are still there.
+    pub fn again(level: Level, faults: &[(&str, Fault)], past: &[(String, Fault)]) -> Bench {
         let view = level.view;
-        let repair = Repair::new(level, faults);
+        let old: Vec<(&str, Fault)> = past.iter().map(|p| (p.0.as_str(), p.1)).filter(|p| faults.iter().all(|f| f.0 != p.0) && level.parts.iter().any(|q| q.id == p.0 && q.can.contains(&p.1))).collect();
+        let mut repair = Repair::new(level, &[faults, &old].concat());
+        for i in 0..repair.items.len() {
+            if old.iter().any(|o| o.0 == repair.level.parts[repair.items[i].part].id) {
+                repair.items[i].spots.fill(1.0);
+            }
+        }
         let looks: Vec<Looks> = repair
             .level
             .parts
@@ -295,7 +308,7 @@ impl Bench {
             .collect();
         let (pitch, yaw) = (view.0.to_radians(), view.1.to_radians());
         let mut kinds = vec![Tool::Driver];
-        for t in repair.items.iter().filter_map(|i| i.flaw?.tool()) {
+        for t in repair.items.iter().filter(|i| !i.clean()).filter_map(|i| i.flaw?.tool()) {
             if !kinds.contains(&t) {
                 kinds.push(t);
             }
@@ -790,6 +803,41 @@ impl Bench {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         small.or(first).map(|h| h.1)
+    }
+
+    /// Whether the finger is on the object itself, not on a part that lies on the table.
+    pub fn touches(&self, px: Vec2) -> bool {
+        self.pick(px).is_some_and(|i| self.repair.items[i].slot.is_some())
+    }
+
+    /// The middle of a part in its place, in pixels.
+    pub fn heart(&self, s: SlotId) -> Vec2 {
+        let seat = if self.repair.slots[s].item.is_some() { self.seat(s) } else { self.seat_empty(s) };
+        self.cam.project(seat.pos + seat.rot * self.looks[s].center * seat.scale)
+    }
+
+    /// The nearest of these faults that is still in the object, and its distance in pixels.
+    /// The ear hears through the case.
+    pub fn hear(&self, px: Vec2, faults: impl Iterator<Item = (usize, SlotId, Fault)>) -> Option<(usize, Fault, f32)> {
+        faults
+            .filter(|&(_, s, f)| if f == Fault::Loose { self.repair.slots[s].item.is_none() } else { self.repair.slots[s].item.is_some_and(|i| self.repair.items[i].worn || !self.repair.items[i].clean()) })
+            .map(|(n, s, f)| {
+                (n, f, self.heart(s).distance(px))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+    }
+
+    /// A part lights up for a moment.
+    pub fn point_out(&mut self, slot: SlotId) {
+        self.flash.push((slot, 1.0));
+    }
+
+    /// Turns the object without touching anything on it.
+    pub fn hold(&mut self, px: Vec2) {
+        self.pointer = px;
+        self.spin = Vec2::ZERO;
+        self.aim = (self.pitch, self.yaw);
+        self.grab = Grab::Turn;
     }
 
     pub fn down(&mut self, px: Vec2) {
@@ -1405,12 +1453,17 @@ impl Bench {
                     self.pick(self.cam.project(pose.pos + pose.rot * grip * pose.scale)) != Some(i)
                 });
                 if hidden {
+                    let looked = self.pitch;
                     self.turn_front(s);
                     // Something tall stands in front of a screw on top: bring it to the player's side.
                     let (at, dir) = (self.repair.part(s).at, self.repair.part(s).dir);
+                    let near = |yaw: f32| yaw + ((self.yaw - yaw) / TAU).round() * TAU;
+                    let view = self.repair.level.view;
                     if dir[1] > 0.7 && at[0].hypot(at[2]) > 0.5 {
-                        let yaw = -at[0].atan2(at[2]);
-                        self.aim = (self.repair.level.view.0.to_radians(), yaw + ((self.yaw - yaw) / TAU).round() * TAU);
+                        self.aim = (view.0.to_radians(), near(-at[0].atan2(at[2])));
+                    } else if dir[1] > 0.7 && (looked - self.aim.0).abs() < 0.05 {
+                        // From above it was hidden as well. Near the middle the front is the best side.
+                        self.aim.1 = near(view.1.to_radians());
                     }
                 } else {
                     self.face(s);

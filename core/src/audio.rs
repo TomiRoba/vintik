@@ -3,6 +3,7 @@
 //! `Audio::fill` runs on the sound thread of the platform.
 
 use crate::bench::Cue;
+use crate::ear::Sound;
 use crate::model::Voice as V;
 use crate::repair::Rng;
 use std::f32::consts::TAU;
@@ -205,6 +206,14 @@ impl Audio {
             Cue::Purr => for i in 0..22 {
                 let f = if i < 11 { 420.0 } else { 330.0 };
                 self.play(Noise, i as f32 * 0.045, (f, f * 0.6), 0.008, 0.03, 0.5 * (0.4 + 0.6 * (i as f32 / 21.0 * 3.1).sin()));
+            },
+            Cue::Listen(s, loud) => match s {
+                Sound::Fine => { self.play(Sine, 0.0, (62.0, 54.0), 0.02, 0.14, 0.5 * loud); self.play(Sine, 0.2, (56.0, 48.0), 0.02, 0.16, 0.36 * loud) }
+                Sound::Clicks => { self.play(Noise, 0.0, (5600.0, 2600.0), 0.001, 0.018, 0.6 * loud); self.play(Square, 0.0, (1500.0, 900.0), 0.001, 0.014, 0.08 * loud); self.play(Sine, 0.0, (330.0, 210.0), 0.001, 0.05, 0.24 * loud) }
+                Sound::Buzzes => { self.play(Square, 0.0, (98.0, 96.0), 0.03, 0.24, 0.11 * loud); self.play(Square, 0.0, (197.0, 194.0), 0.03, 0.24, 0.05 * loud); self.play(Noise, 0.0, (3800.0, 3200.0), 0.03, 0.22, 0.07 * loud) }
+                Sound::Creaks => { let f = self.rng.range(420.0, 560.0); self.play(Square, 0.0, (f, f * 1.5), 0.05, 0.3, 0.04 * loud); self.play(Noise, 0.0, (f * 5.0, f * 7.0), 0.06, 0.32, 0.14 * loud) }
+                // Only a very faint breath: here nothing moves any more.
+                Sound::Silence => self.play(Noise, 0.0, (240.0, 180.0), 0.3, 0.8, 0.03),
             },
             Cue::Tool => { self.play(Sine, 0.22, (260.0, 170.0), 0.002, 0.08, 0.26); self.play(Noise, 0.22, (1400.0, 500.0), 0.002, 0.06, 0.16) }
         }

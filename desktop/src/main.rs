@@ -11,10 +11,11 @@
 //!   --work "clock|gear:Worn,hand:Dirty"  opens an object with these faults
 //!   --tap .5,.5,.2,.9   touches these places one after another
 //!   --drag .4,.4,.5,.4  leaves a finger on the screen after moving it there
+//!   --visit van-light  opens something that happens on the way
 //!   --at 6.5            seconds into the film or a trip, --to 3 the chapter of the trip
 //!   --card 1            tells which graphics card draws
 //!   --dark              dark theme
-//!   --screen intro|hero|film|trip|title|talk|note|thanks|work|tasks|tool|show|paint|find|shelf|finds|room|shop|goods|paint|seal|admire|pause|win
+//!   --screen intro|hero|film|trip|halt|rest|letter|van|ear|wages|title|talk|note|thanks|work|tasks|tool|show|paint|find|shelf|finds|room|shop|goods|paint|seal|admire|pause|win
 //! repair-desktop --shot out.png --size 1024x1024 --icon screw  draws an icon
 //! repair-desktop --lines ru            prints the lines of the story for recording
 //! repair-desktop --wav out.wav        writes a minute of music, --track 0..2
@@ -99,6 +100,16 @@ impl Shell {
                 self.app.skip_talk();
             }
         }
+        if let Some(id) = self.arg("--visit").map(str::to_owned) {
+            self.app.start_visit(&id);
+            self.run(60);
+            if !matches!(screen.as_str(), "talk" | "thanks" | "note") {
+                self.app.skip_talk();
+            }
+        }
+        if screen != "letter" {
+            self.app.skip_post();
+        }
         if self.arg("--work").is_some() {
             self.app.carry_on();
             self.run(60);
@@ -117,6 +128,27 @@ impl Shell {
             "trip" => {
                 let to = self.num("--to", 1);
                 self.app.open_road(Ride::Trip(to - 1, to), self.num("--at", 0.0));
+            }
+            "halt" | "rest" => {
+                let to = self.num("--to", 2);
+                self.app.open_road(if screen == "halt" { Ride::Halt(to - 1, to) } else { Ride::Rest(to - 1, to) }, self.num("--at", 0.0));
+            }
+            // The van with its presents, --part 3 is chosen.
+            "van" => {
+                self.app.open_van(self.arg("--part").and_then(|p| p.parse().ok()));
+                self.run(60);
+            }
+            "letter" => {
+                self.app.start_story(self.num("--chapter", 2));
+                self.run((self.num("--at", 2.0f32) * 60.0) as usize + 30);
+            }
+            // Listens to the fault number --part, --at points beside it.
+            "ear" => {
+                self.run(60);
+                for _ in 0..self.num("--frames", 30) {
+                    self.app.put_ear(self.num("--part", 0), repair_core::glam::vec2(self.num("--at", 0.0f32), 0.0));
+                    self.run(1);
+                }
             }
             // The customer at the window, and how the thing goes to the shelf or home.
             "talk" => {
@@ -249,6 +281,12 @@ impl Shell {
             "win" => {
                 self.run(120);
                 self.app.open_win();
+            }
+            // The same after a chapter or a visit.
+            "wages" => {
+                self.run(120);
+                self.app.win_chapter();
+                self.run(90);
             }
             _ => {}
         }
@@ -411,12 +449,13 @@ fn wav(path: &str, track: usize) {
 /// The script for the voice actors, see docs/VOICES.md.
 fn lines(code: &str) {
     let lang = Lang::new(Lang::find(code));
-    for c in story::CHAPTERS {
-        for (outro, part) in [(false, c.intro), (true, c.outro)] {
-            for (i, (who, text)) in part.iter().enumerate() {
+    for m in (0..story::CHAPTERS.len()).map(story::Meeting::chapter).chain(story::VISITS.iter().map(|v| v.talk)) {
+        for (outro, part) in [(false, m.intro), (true, m.outro)] {
+            // What the hero remembers is different for everybody and has no recording.
+            for (i, (who, text)) in part.iter().enumerate().filter(|l| !l.1.1.is_empty()) {
                 let heroes: &[Option<bool>] = if *who == story::Who::You { &[Some(true), Some(false)] } else { &[None] };
                 for h in heroes {
-                    println!("{}\t{}\t{}", story::line_id(c, outro, i, *h), lang.t(who.name()), lang.t(text));
+                    println!("{}\t{}\t{}", story::line_id(m.id, outro, i, *h), lang.t(who.name()), lang.t(text));
                 }
             }
         }
