@@ -11,9 +11,10 @@
 //!   --work "clock|gear:Worn,hand:Dirty"  opens an object with these faults
 //!   --tap .5,.5,.2,.9   touches these places one after another
 //!   --drag .4,.4,.5,.4  leaves a finger on the screen after moving it there
+//!   --at 6.5            seconds into the film or a trip, --to 3 the chapter of the trip
 //!   --card 1            tells which graphics card draws
 //!   --dark              dark theme
-//!   --screen intro|title|talk|work|tool|show|paint|find|shelf|finds|room|shop|goods|pause|win
+//!   --screen intro|hero|film|trip|title|talk|note|thanks|work|tasks|tool|show|paint|find|shelf|finds|room|shop|goods|paint|seal|admire|pause|win
 //! repair-desktop --shot out.png --size 1024x1024 --icon screw  draws an icon
 //! repair-desktop --lines ru            prints the lines of the story for recording
 //! repair-desktop --wav out.wav        writes a minute of music, --track 0..2
@@ -27,6 +28,7 @@ use glutin_winit::{DisplayBuilder, GlWindow};
 use repair_core::app::{App, Check, Touch};
 use repair_core::lang::Lang;
 use repair_core::repair::Action;
+use repair_core::road::Ride;
 use repair_core::{audio, levels, story};
 use std::num::NonZeroU32;
 use std::time::Instant;
@@ -93,7 +95,7 @@ impl Shell {
         } else if let Some(c) = self.arg("--chapter").and_then(|c| c.parse().ok()) {
             self.app.start_story(c);
             self.run(60);
-            if screen != "talk" {
+            if !matches!(screen.as_str(), "talk" | "thanks" | "note") {
                 self.app.skip_talk();
             }
         }
@@ -110,10 +112,36 @@ impl Shell {
         }
         match screen.as_str() {
             "intro" => self.app.play_intro(),
+            "hero" => self.app.open_road(Ride::Choice(self.num("--part", 0.0)), self.num("--at", 1.0)),
+            "film" => self.app.open_road(Ride::Film, self.num("--at", 0.0)),
+            "trip" => {
+                let to = self.num("--to", 1);
+                self.app.open_road(Ride::Trip(to - 1, to), self.num("--at", 0.0));
+            }
+            // The customer at the window, and how the thing goes to the shelf or home.
+            "talk" => {
+                self.run(90);
+                // --line 2 --at 1.5: a moment of a later line.
+                for _ in 1..self.num("--line", 1) {
+                    self.app.next_line();
+                }
+                self.run((self.num("--at", 0.7f32) * 60.0) as usize);
+            }
+            "note" | "tasks" => self.app.open_note(),
+            "thanks" => {
+                self.app.skip_talk();
+                while self.app.auto_step() {}
+                self.app.end_chapter();
+                self.run(70);
+                for _ in 1..self.num("--line", 1) {
+                    self.app.next_line();
+                }
+                self.run((self.num("--at", 0.0f32) * 60.0) as usize);
+            }
             "shelf" => self.app.open_shelf(),
             "finds" => self.app.open_finds(),
-            "room" => self.app.open_room(false, false, self.num("--scroll", 0.0)),
-            "shop" | "goods" => self.app.open_room(true, screen == "goods", self.num("--scroll", 0.0)),
+            "room" => self.app.open_room(false, 0, self.num("--scroll", 0.0)),
+            "shop" | "goods" => self.app.open_room(true, if screen == "goods" { 1 } else { self.num("--page", 0) }, self.num("--scroll", 0.0)),
             "pause" => {
                 self.app.check = Some(match self.arg("--check") {
                     Some("latest") => Check::Latest("0.2.1".into()),
@@ -169,15 +197,47 @@ impl Shell {
                 self.app.touch(Touch::Up, 0, size.width as f32 * 0.5, size.height as f32 * 0.4);
                 self.run(120);
             }
-            "paint" => {
+            "paint" | "seal" | "admire" => {
                 for _ in 0..400 {
                     self.app.auto_step();
                 }
                 self.run(2);
                 self.app.bench().play_again();
-                self.run(150);
-                self.app.open_palette();
-                self.run(20);
+                self.run(190);
+                let size = self.gl.as_ref().unwrap().window.inner_size();
+                let (w, h) = (size.width as f32, size.height as f32);
+                if let Some(c) = self.arg("--paint").and_then(|c| u32::from_str_radix(c, 16).ok()) {
+                    self.app.choose_paint(c);
+                }
+                // Some strokes from left to right.
+                let part = self.num("--part", 0.45f32);
+                for row in 0..6 {
+                    let y = h * (0.3 + row as f32 * 0.055);
+                    if row as f32 / 6.0 >= part {
+                        break;
+                    }
+                    self.app.touch(Touch::Down, 0, w * 0.5, y);
+                    for i in 0..30 {
+                        self.app.touch(Touch::Move, 0, w * (0.2 + 0.6 * i as f32 / 30.0), y);
+                        self.run(1);
+                    }
+                    if ((row + 1) as f32 / 6.0) < part {
+                        self.app.touch(Touch::Up, 0, w * 0.8, y);
+                        self.run(1);
+                    }
+                }
+                if screen != "paint" {
+                    self.app.paint_all();
+                    self.run(110);
+                }
+                if screen == "admire" {
+                    self.app.seal();
+                    self.run(90);
+                    if self.arg("--open").is_some() {
+                        self.app.open_palette();
+                        self.run(20);
+                    }
+                }
             }
             "find" => {
                 // Takes the object apart until something falls out.

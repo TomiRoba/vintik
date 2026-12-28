@@ -8,11 +8,12 @@ Vintik is Russian for a little screw.
 
 **[Download for Android](https://github.com/TomiRoba/vintik/releases/latest)**. The game updates itself from there.
 
-- **Story.** Twelve chapters at the lost property office at the last stop of tram line 9. The first one teaches how to play.
+- **Story.** Around the world in a house on wheels: twelve stops, and at every one somebody comes to the window with something broken. The first one teaches how to play.
 - **Workshop.** Any object, with different faults every time. Mended things can be taken out again and looked at while they work.
 - About thirty parts in every object, and at least five minutes of work. An unfinished repair waits for you.
-- Mended things stand in a room and work. Coins for repairs buy a lamp, a rug or a new mug, never for real money.
-- Paint and stickers for every mended object, and something hidden inside with a story of its own.
+- Mended things stand in a room and work. Coins for repairs buy faster tools, a lamp, a rug or a new mug, never for real money.
+- A note says what to do. In the end the object gets a fresh coat of paint, and the sticker with the little screw: the guarantee of the workshop.
+- Something is hidden inside every object, with a story of its own.
 - A cat sleeps on the table. It can be stroked.
 - Snow, petals, fireflies or falling leaves, depending on the date, and two festive objects.
 - Real tools that go back to their place, and a dish for the screws.

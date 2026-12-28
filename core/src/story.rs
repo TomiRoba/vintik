@@ -1,7 +1,7 @@
-//! The story: lost things wait at the last stop of tram line 9.
+//! The story: a workshop on wheels goes around the world, one customer after the other.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Who { You, Otto, Varga, Mira, Leon, Sam }
+pub enum Who { You, Otto, Varga, Mira, Leon, Sam, Nadia, Arun, Tashi, Hana, Stepan, Rosa }
 
 impl Who {
     pub fn name(self) -> &'static str {
@@ -11,7 +11,13 @@ impl Who {
             Who::Varga => "Mrs. Varga",
             Who::Mira => "Mira",
             Who::Leon => "Leon",
-            Who::Sam => "Sam",
+            Who::Sam => "Sam, courier",
+            Who::Nadia => "Nadia",
+            Who::Arun => "Arun",
+            Who::Tashi => "Tashi",
+            Who::Hana => "Hana",
+            Who::Stepan => "Stepan, conductor",
+            Who::Rosa => "Rosa",
         }
     }
 }
@@ -25,6 +31,8 @@ pub fn line_id(c: &Chapter, outro: bool, line: usize, hero: Option<bool>) -> Str
 
 pub struct Chapter {
     pub level: &'static str,
+    /// Where the van stops.
+    pub place: &'static str,
     pub title: &'static str,
     pub intro: &'static [(Who, &'static str)],
     pub outro: &'static [(Who, &'static str)],
@@ -34,163 +42,168 @@ use Who::*;
 
 pub const CHAPTERS: &[Chapter] = &[
     Chapter {
-        level: "lantern", title: "The last stop",
+        level: "lantern", place: "Vienna", title: "The first customer",
         intro: &[
-            (Otto, "So you are the new keeper of the lost property office! I am Otto. I have been driving line 9 for forty years."),
-            (Otto, "People forget things on my tram. Most of them come here broken, and nobody has mended anything in ages."),
-            (You, "Then it is time to begin. I have a screwdriver and plenty of tea."),
-            (Otto, "Start with my hand lantern. It gets dark early at the last stop. I will tell you what to do."),
+            (Otto, "Good evening! A workshop on wheels, right at my tram stop? I am Otto. I have been driving line 9 for forty years."),
+            (You, "Good evening! I travel around the world and mend things. You are the very first customer."),
+            (Otto, "Then start with my hand lantern. It gets dark early at the last stop. I will tell you what to do."),
         ],
         outro: &[
             (Otto, "Look at that, it shines! I had almost forgotten how bright it was."),
             (You, "It only wanted a new bulb and a bit of patience."),
-            (Otto, "The shelf behind you is full. Each thing belongs to somebody. Shall we find out to whom?"),
+            (You, "And this sticker with a little screw is our guarantee. If the lantern ever goes out, I will come back and mend it for free."),
+            (Otto, "For free? And how long does that last?"),
+            (You, "As long as the thing itself. My grandmother put a little screw on everything she mended. She used to say: whoever mends a thing answers for it."),
+            (Otto, "Are you driving on along the Danube? Say hello to Mrs. Varga in Budapest. She has an alarm clock that needs you."),
         ],
     },
     Chapter {
-        level: "clock", title: "Five to seven",
+        level: "clock", place: "Budapest", title: "Five to seven",
         intro: &[
-            (Varga, "Good morning. I am told you have my alarm clock. It stopped at five to seven, the day I retired from the post office."),
+            (Varga, "Good morning. Otto wrote to me about you, and about the little screw on his lantern. This is my alarm clock. It stopped at five to seven, the day I retired from the post office."),
             (You, "Five to seven? Then it had only five minutes left to hold out."),
             (Varga, "I never needed to get up early again. And yet I miss the ringing, imagine that."),
         ],
         outro: &[
             (Varga, "There it is, that dreadful, wonderful noise."),
             (You, "I put the spring in new. It will ring for another thirty years."),
-            (Varga, "I might get up early after all. The market is nicest before eight."),
+            (Varga, "I might get up early after all. The baths are nicest before eight. And you should drive south, dear, to the sea."),
         ],
     },
     Chapter {
-        level: "player", title: "Side B",
+        level: "player", place: "Thessaloniki", title: "Side B",
         intro: &[
-            (Leon, "Hey. Did someone hand in a blue cassette player? There is a tape in it. My mother is singing on side B."),
-            (You, "It is here. The tape has come loose, but it is not torn. That can be mended."),
-            (Leon, "I play the accordion at the market now. There is one bit of her song that I can not remember."),
+            (Leon, "Hey. Can you save a cassette player? There is a tape in it. My mother is singing on side B."),
+            (You, "The tape has come loose, but it is not torn. That can be mended."),
+            (Leon, "I play the accordion here by the harbour. There is one bit of her song that I can not remember."),
         ],
         outro: &[
             (Leon, "That is her. Wait, listen. This is the part!"),
-            (You, "She has a beautiful voice. Take your time, I will put the kettle on."),
-            (Leon, "Thank you. If you hear somebody practising at midnight, please do not call the police."),
+            (You, "She has a beautiful voice. Now I will be humming this all the way."),
+            (Leon, "Do that. She learned it from a sailor, far away in the east. Perhaps you will meet that song again."),
         ],
     },
     Chapter {
-        level: "tram", title: "Number nine",
+        level: "tram", place: "Istanbul", title: "The brave driver",
         intro: &[
-            (Mira, "Is my tram here? It is red and it has a tiny driver. Grandpa made it. He drove the real one before Otto did."),
+            (Mira, "Do you mend trams? It is red and it has a tiny driver. Grandpa made it. He drove a real one, up and down our street."),
             (Mira, "The driver fell down. He is very brave, but he has a crack."),
             (You, "A brave driver gets golden glue. Nothing else will do."),
         ],
         outro: &[
             (Mira, "The crack is gold now! He looks like a hero."),
             (You, "The wheels turn as well. Mind the curves."),
-            (Mira, "Otto says that a line lives as long as somebody waits for it. I always wait for it."),
+            (Mira, "And there is a sticker on it, like on a real one! What if he falls again?"),
+            (You, "Then call for me. That is what the sticker is for."),
+            (Mira, "Your house has wheels too. Does it also have a brave driver?"),
         ],
     },
     Chapter {
-        level: "camera", title: "Twenty-four pictures",
+        level: "camera", place: "Cairo", title: "Twenty-four pictures",
         intro: &[
-            (Varga, "It is me again. This camera belonged to my husband. He took it on the very first ride of line 9."),
-            (Varga, "The film is still inside. I never dared to open it. You have steadier hands than I do."),
+            (Nadia, "Good day. This camera belonged to my father. He photographed the first open air cinema in our city."),
+            (Nadia, "The film is still inside. I never dared to open it. You have steadier hands than I do."),
             (You, "I will be careful. The film comes out last and stays in the dark."),
         ],
         outro: &[
-            (Varga, "Click. Just like then."),
+            (Nadia, "Click. Just like then."),
             (You, "The roll is safe. Every picture is still on it."),
-            (Varga, "I will have the film developed. If there are pictures of the opening day, the whole street should see them."),
+            (Nadia, "I will have it developed. And one day we will show it on a big screen, under the stars. You are invited."),
         ],
     },
     Chapter {
-        level: "console", title: "High score",
+        level: "console", place: "Mumbai", title: "High score",
         intro: &[
-            (Sam, "Parcel for you! Just kidding, I am here for the purple game console. My sister and I shared it."),
-            (Sam, "She moved away last year. Her high score is still on it. I have been trying to beat it ever since."),
+            (Arun, "Hello! Is this the famous van? I am Arun. This purple game console belongs to my sister and me."),
+            (Arun, "She moved away last year. Her high score is still on it. I have been trying to beat it ever since."),
             (You, "High scores are safe with me. I only touch the hardware."),
         ],
         outro: &[
-            (Sam, "It works! And her score is still there. Good. I mean, bad. No, good."),
+            (Arun, "It works! And her score is still there. Good. I mean, bad. No, good."),
             (You, "What is her score?"),
-            (Sam, "I will send her a picture. Maybe she will come over for a rematch."),
+            (Arun, "I will send her a picture. Maybe she will come over for a rematch."),
         ],
     },
     Chapter {
-        level: "radio", title: "The evening news",
+        level: "radio", place: "Himalayas", title: "The evening forecast",
         intro: &[
-            (Otto, "This radio stood in the drivers' room. We listened to it during every break."),
-            (You, "Valves. They need a moment to warm up, like everybody here."),
-            (Otto, "The city council is on the air tonight. They say it is about our line. I would rather know."),
+            (Tashi, "You drove up here in that? Welcome! I am Tashi, I keep the mountain lodge. Tea first, always."),
+            (You, "Gladly. What does the radio tell you up here?"),
+            (Tashi, "The weather. When it is silent, nobody knows whether to climb or to wait. It has been silent for three days."),
         ],
         outro: &[
-            (Otto, "Did you hear that? They want to close line 9. Too few passengers, they say."),
-            (You, "A line is not a number, Otto. Who else knows about this?"),
-            (Otto, "Forty years. Well. The kettle is on, if you want some tea."),
+            (Tashi, "Clear until Thursday! Do you hear them cheering in the dining room?"),
+            (You, "Valves. They need a moment to warm up, like everybody here."),
+            (Tashi, "Take the lower road and brake with the engine. And come back when the rhododendrons bloom."),
         ],
     },
     Chapter {
-        level: "musicbox", title: "The same song",
+        level: "musicbox", place: "Kyoto", title: "The same song",
         intro: &[
-            (Leon, "Otto told me about the line. Without it, nobody gets to the market. And I can not carry an accordion that far."),
-            (Leon, "I found this music box in your window. I know the melody on its drum. Can you make it play?"),
+            (Hana, "Good evening. I am Hana, from the tea house. My grandfather was a sailor, and this music box sailed with him."),
+            (Hana, "It has not played since he came ashore for good. I would like to know what he listened to."),
             (You, "The spring is tired and the bird has lost its voice. Give me an evening."),
         ],
         outro: &[
-            (Leon, "It is my mother's song. She must have learned it from a box like this one."),
-            (You, "Then let the whole street hear it."),
-            (Leon, "I have an idea. This street has a song. All it needs now is an evening."),
+            (You, "Wait. I know this song! A friend in Thessaloniki plays it on his accordion."),
+            (Hana, "Then it has travelled further than you have. Please, write down his address for me."),
+            (Hana, "I will send him a letter. A song should know where it has been."),
         ],
     },
     Chapter {
-        level: "watch", title: "On time",
+        level: "watch", place: "Lake Baikal", title: "On time",
         intro: &[
-            (Mira, "This is Grandpa's watch. All the drivers had one. It is why the nine was never late."),
-            (Mira, "Otto lost his. If the line closes, I want to give him this one. But it has to tick."),
-            (You, "It will tick. Hold the lamp for me, will you?"),
+            (Stepan, "Good health to you! Stepan, conductor. Four thousand trips along the lake, and never late. Until this week."),
+            (Stepan, "The watch has stopped. My father wore it, and his father too. The train waits for me, and I wait for the watch."),
+            (You, "They will tick. Will you hold the lamp for me?"),
         ],
         outro: &[
-            (Mira, "Tick, tick, tick. It sounds like a very small tram."),
+            (Stepan, "Tick, tick, tick. Like wheels on the rails."),
             (You, "It is right to the second now."),
-            (Mira, "I will not give it to him because the line closes. I will give it to him because it stays open!"),
+            (Stepan, "Then I must run, we leave in four minutes! Take the ferry over the ocean, there is work for you there."),
         ],
     },
     Chapter {
-        level: "phone", title: "Everyone is invited",
+        level: "phone", place: "New York", title: "Everyone is invited",
         intro: &[
-            (Sam, "Ouch. My phone met the tram rails. The rails won."),
+            (Sam, "Ouch. My phone met the subway rails. The rails won. I am Sam, I deliver parcels."),
             (You, "I have seen worse. The rails usually win."),
-            (Sam, "I deliver to every door in this district. If it wakes up, I can invite them all. Leon wants a big evening at the last stop."),
+            (Sam, "I have friends in half of the world in there. If it wakes up, I can write to all of them for you."),
         ],
         outro: &[
-            (Sam, "Alive! Three hundred and twelve messages. All right, one more: Saturday, last stop, bring a chair."),
-            (Sam, "My sister wrote back. She is coming. By tram, she says."),
-            (You, "Then we had better keep the tram running."),
+            (Sam, "Alive! Three hundred and twelve messages. All right, one more. What shall I write?"),
+            (You, "An evening by the ocean, at the end of the road. A film under the stars. Everyone whose things I have mended is invited."),
+            (Sam, "Sent! Oh. A certain Nadia says that she will bring the film."),
         ],
     },
     Chapter {
-        level: "telephone", title: "A call to the city",
+        level: "telephone", place: "Oaxaca", title: "A long distance call",
         intro: &[
-            (Varga, "This is the telephone of your own office. I used to connect calls to it when I was young."),
-            (You, "And I used it as a paperweight. My apologies to both of you."),
-            (Varga, "Repair it, dear. I am going to ring up the city council, and I want it to sound important."),
+            (Rosa, "Come into the shade, dear! I am Rosa. I used to connect every call in this town, with this very telephone."),
+            (You, "And now it is silent?"),
+            (Rosa, "Like a fish. And I need it today. Somebody has to ring the harbour and get you a ship back over the ocean."),
         ],
         outro: &[
-            (Varga, "Good afternoon, this is Varga from the last stop. No, I will not hold the line. We are holding the line already."),
+            (Rosa, "Harbour? This is Rosa. No, I will not hold the line. I have been holding it for thirty years."),
             (You, "I think they understood."),
-            (Varga, "They are coming on Saturday. I told them to bring a chair."),
+            (Rosa, "You leave at sunset. They have room for one house on wheels. And for one old lady, I told them."),
         ],
     },
     Chapter {
-        level: "projector", title: "Saturday",
+        level: "projector", place: "Cape Roca, Portugal", title: "The end of the road",
         intro: &[
-            (Otto, "The square is full of people. They all came by tram, I had to drive five extra rounds!"),
-            (Varga, "The film from the camera is ready. But the old projector is not. Would you?"),
+            (Otto, "There you are! I came by tram, by train and on foot. And I brought the old projector from our depot."),
+            (Nadia, "The film is developed. But the projector is not in the mood. Would you?"),
             (You, "Give me some light and a little room."),
             (Mira, "Hurry, it is getting dark!"),
         ],
         outro: &[
-            (Mira, "That is Grandpa! And that is the first number nine!"),
-            (Leon, "Ready when you are. From the top, and everybody sings."),
+            (Nadia, "There is the cinema, and my father waving! And after it I put in all the pictures you sent from the road."),
+            (Leon, "Hana and I have practised the song. From the top, and everybody sings."),
             (You, "Lights out, please."),
-            (Otto, "The lady from the council missed her car home. She took the tram. She says she will need it tomorrow as well."),
-            (Otto, "The line stays. And people will keep forgetting things on it. See you on Monday, keeper."),
+            (Mira, "Look, there is a little screw on everything we brought!"),
+            (Otto, "They say the road ends here. Nonsense. The world is round, and something always breaks."),
+            (Mira, "So you will come by again! I will wait at our stop."),
         ],
     },
 ];

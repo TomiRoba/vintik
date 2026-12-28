@@ -21,7 +21,7 @@ pub struct Secret {
 pub const ALL: [Secret; 12] = [
     Secret {
         level: "lantern", under: "strap", back: 0xBFE0D3, title: "The very first ticket",
-        story: "A tram ticket with the number 000001, folded small and tucked behind the batteries. Otto sold it on his first morning and bought it himself, because nobody else had come yet. The second passenger was Mrs. Varga.",
+        story: "A tram ticket with the number 000001, folded small and tucked behind the batteries. Otto sold it on his first morning and bought it himself, because nobody else had come yet. The second passenger was a lady from Budapest with a very small suitcase.",
     },
     Secret {
         level: "clock", under: "bridge", back: 0xF6E2A6, title: "A pressed forget-me-not",
@@ -37,23 +37,23 @@ pub const ALL: [Secret; 12] = [
     },
     Secret {
         level: "camera", under: "press", back: 0xF6D3B4, title: "A lucky coin",
-        story: "An old coin, worn smooth by a thumb. Mr. Varga held it whenever he waited for the right light. Mrs. Varga says that explains why he was always a little late, and why every picture was worth it.",
+        story: "An old coin, worn smooth by a thumb. Nadia's father held it whenever he waited for the right light. She says that explains why he was always a little late, and why every picture was worth it.",
     },
     Secret {
         level: "console", under: "card", back: 0xD9CDE8, title: "The secret code",
-        story: "A scrap of paper in the cartridge slot: \"Up, up, left, jump. Do not tell Sam!\" Under it, in another pen: \"Sam, I know you will look here one day. Now you may use it. Your sister.\"",
+        story: "A scrap of paper in the cartridge slot: \"Up, up, left, jump. Do not tell Arun!\" Under it, in another pen: \"Arun, I know you will look here one day. Now you may use it. Your sister.\"",
     },
     Secret {
-        level: "radio", under: "cloth", back: 0xF6E2A6, title: "The drivers of line 9",
-        story: "Five people in caps stand in front of a shining tram, and all of them are laughing. Otto is the one without a moustache. He says the joke was so good that the tram left four minutes late, for the only time that year.",
+        level: "radio", under: "cloth", back: 0xF6E2A6, title: "Five at the door",
+        story: "Five people in woolly hats stand in front of the lodge, and all of them are laughing. Tashi is the one without a moustache. He says the joke was so good that the soup got cold, for the only time that year.",
     },
     Secret {
         level: "musicbox", under: "table", back: 0xD9CDE8, title: "A little key",
-        story: "It hangs on a red thread with a paper tag: \"For whoever hums along.\" It fits no lock at the last stop. Leon wears it on his accordion now, and says that it has opened quite a lot already.",
+        story: "It hangs on a red thread with a paper tag: \"For whoever hums along.\" It fits no lock in the tea house. Hana wears it on her sleeve now, and says that it has opened quite a lot already.",
     },
     Secret {
         level: "watch", under: "back", back: 0xBFE0D3, title: "The smallest timetable",
-        story: "Every departure of the number nine is written on a paper as thin as a petal. Beside the last one Grandpa made a note: \"Wait two more minutes. Somebody is always running.\"",
+        story: "Every departure of the lake train is written on a paper as thin as a petal. Beside the last one Stepan's grandfather made a note: \"Wait two more minutes. Somebody is always running.\"",
     },
     Secret {
         level: "phone", under: "back", back: 0xC4DDEB, title: "A four-leaf clover",
@@ -61,11 +61,11 @@ pub const ALL: [Secret; 12] = [
     },
     Secret {
         level: "telephone", under: "cover", back: 0xF3C5BC, title: "A number on a slip",
-        story: "\"Counter 3, ask for the lady with the pearls.\" It is Mr. Varga's hand. He rang this office by mistake, she connected the call, and he kept dialling the wrong number for a whole summer.",
+        story: "\"Line 3, ask for the lady with the pearls.\" It is the hand of Rosa's husband. He rang the exchange by mistake, she connected the call, and he kept dialling the wrong number for a whole summer.",
     },
     Secret {
         level: "projector", under: "shade", back: 0xF6D3B4, title: "Three frames of film",
-        story: "Hold it up to the lamp: two children wave from the platform, and an empty tram waves back with its wipers. The girl has Mrs. Varga's smile. The boy is saluting, just as Otto still does every morning.",
+        story: "Hold it up to the lamp: two children wave from the platform, and an empty tram waves back with its wipers. Nobody knows who the girl is. The boy is saluting, just as Otto still does every morning.",
     },
 ];
 

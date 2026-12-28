@@ -66,6 +66,85 @@ impl Style {
     }
 }
 
+/// Better tools that were bought: with them the work goes faster.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Help {
+    pub driver: bool,
+    pub glue: bool,
+    pub cloth: bool,
+    pub oil: bool,
+    pub iron: bool,
+    pub crank: bool,
+    pub spray: bool,
+}
+
+impl Help {
+    pub fn of(keep: &crate::keep::Keep) -> Help {
+        let has = |id: &str| keep.used.contains(id);
+        Help { driver: has("pro-driver"), glue: has("pro-glue"), cloth: has("pro-cloth"), oil: has("pro-oil"), iron: has("pro-iron"), crank: has("pro-crank"), spray: has("pro-spray") }
+    }
+
+    /// How many times faster a fault is mended.
+    pub fn speed(self, fault: crate::model::Fault) -> f32 {
+        use crate::model::Fault::*;
+        let better = match fault {
+            Cracked | Hole => self.glue,
+            Dirty => self.cloth,
+            Dry => self.oil,
+            Joint => self.iron,
+            Slack | Unwound | Detuned => self.crank,
+            Worn | Loose | Slipped => false,
+        };
+        if better { 1.8 } else { 1.0 }
+    }
+
+    pub fn has(self, t: Tool) -> bool {
+        match t {
+            Tool::Driver => self.driver,
+            Tool::Glue | Tool::Roller => self.glue,
+            Tool::Napkin => self.cloth,
+            Tool::Oil => self.oil,
+            Tool::Iron => self.iron,
+            Tool::Spool | Tool::Pencil => self.crank,
+            Tool::Tweezers => false,
+        }
+    }
+}
+
+/// A better tool looks different too. It is as long as the simple one.
+pub fn better(t: Tool) -> Vec<Shape> {
+    let ring = |r: f32, z: f32| rod(r, 0.07, BRASS, [0.0, 0.0, z], Z);
+    match t {
+        // A little electric screwdriver.
+        Tool::Driver => vec![
+            rod(0.045, 0.5, SILVER, [0.0, 0.0, 0.27], Z), block(0.1, 0.03, 0.1, STEEL, [0.0, 0.0, 0.04]), cone(0.07, 0.15, 0.16, STEEL, [0.0, 0.0, 0.56], Z), ring(0.19, 0.68),
+            rod(0.2, 0.74, TEAL, [0.0, 0.0, 1.06], Z), rod(0.205, 0.16, DARK, [0.0, 0.0, 1.22], Z), block(0.12, 0.07, 0.2, CORAL, [0.0, 0.19, 0.92]), ball(0.035, 0x9BE08A, [0.0, 0.2, 1.36]).lit(),
+            rod(0.21, 0.24, MUSTARD, [0.0, 0.0, 1.52], Z), rod(0.17, 0.08, DARK, [0.0, 0.0, 1.68], Z),
+        ],
+        Tool::Glue => vec![
+            cone(0.02, 0.08, 0.26, BRASS, [0.0, 0.0, 0.14], Z), rod(0.1, 0.12, DARK, [0.0, 0.0, 0.32], Z), block(0.24, 0.3, 0.72, TEAL, [0.0, 0.0, 0.74]), block(0.18, 0.62, 0.22, TEAL, [0.0, -0.36, 0.92]).turned(-12.0, 0.0, 0.0),
+            block(0.06, 0.2, 0.07, CORAL, [0.0, -0.24, 0.66]), rod(0.07, 0.36, CREAM, [0.0, 0.0, 1.06], Z), block(0.25, 0.08, 0.4, MUSTARD, [0.0, 0.08, 0.74]),
+        ],
+        Tool::Iron => {
+            let mut s = tool(Tool::Iron).0;
+            s.extend([ring(0.14, 1.04), ring(0.14, 1.46), block(0.1, 0.05, 0.22, DARK, [0.0, 0.125, 1.24]), ball(0.035, 0xFF8A5C, [0.0, 0.16, 1.24]).lit(), rod(0.075, 0.12, CORAL, [0.0, 0.0, 0.6], Z)]);
+            s
+        }
+        Tool::Oil => {
+            let mut s = tool(Tool::Oil).0;
+            // A pump on top.
+            s.extend([ring(0.262, 0.9), ring(0.262, 1.26), tube(&[[0.0, 0.2, 1.24], [0.0, 0.42, 1.2], [0.0, 0.46, 0.94]], 0.035, DARK)]);
+            s
+        }
+        Tool::Spool | Tool::Pencil => {
+            let (mut s, long) = tool(t);
+            s.extend([rod(0.12, 0.08, BRASS, [0.0, 0.0, long], Z), tube(&[[0.0, 0.0, long], [0.26, 0.0, long + 0.02]], 0.035, STEEL), rod(0.05, 0.2, CORAL, [0.26, 0.0, long + 0.12], Z)]);
+            s
+        }
+        _ => tool(t).0,
+    }
+}
+
 /// Gives the tools and the dish the colours of another set.
 pub fn dress(shapes: &mut [Shape], set: usize) {
     const FROM: [u32; 6] = [MUSTARD, CORAL, TEAL, CREAM, ROSE, 0xF6C6BC];

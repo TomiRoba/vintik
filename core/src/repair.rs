@@ -109,7 +109,7 @@ impl Repair {
         self.holders(slot).into_iter().any(|h| self.part(h).kind != Kind::Screw || self.covered(h))
     }
 
-    fn good(&self, slot: SlotId) -> bool {
+    pub fn good(&self, slot: SlotId) -> bool {
         let s = &self.slots[slot];
         s.item.is_some_and(|i| !self.items[i].worn && self.items[i].clean()) && s.tight >= 1.0
     }

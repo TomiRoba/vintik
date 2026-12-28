@@ -78,6 +78,8 @@ pub struct Canvas {
     pub zoom: (f32, Vec2),
     pub shift: Vec2,
     hot: Option<u32>,
+    /// How far things are pressed in, how fast that changes, and where it goes.
+    springs: HashMap<u32, [f32; 3]>,
     pub claimed: bool,
     verts: Vec<Flat>,
     runs: Vec<Run>,
@@ -98,7 +100,7 @@ impl Default for Canvas {
     fn default() -> Self {
         Canvas {
             look: LIGHT, s: 1.0, size: Vec2::ONE, safe: rect(0.0, 0.0, 1.0, 1.0), pointer: Pointer::default(), alpha: 1.0, zoom: (1.0, Vec2::ZERO), shift: Vec2::ZERO,
-            hot: None, claimed: false, verts: vec![], runs: vec![], fonts: vec![], glyphs: HashMap::new(), pen: (8, 0, 8), uploads: vec![],
+            hot: None, springs: HashMap::new(), claimed: false, verts: vec![], runs: vec![], fonts: vec![], glyphs: HashMap::new(), pen: (8, 0, 8), uploads: vec![],
         }
     }
 }
@@ -360,6 +362,41 @@ impl Canvas {
         (false, mine && inside && p.down)
     }
 
+    /// How far a button is pressed in, about 0 to 1. It gives way softly and springs back a little too far.
+    pub fn feel(&mut self, id: u32, held: bool) -> f32 {
+        if !held && !self.springs.contains_key(&id) {
+            return 0.0;
+        }
+        let s = self.springs.entry(id).or_default();
+        s[2] = f32::from(held);
+        s[0]
+    }
+
+    /// Moves everything that springs. Returns whether something still does.
+    pub fn tick(&mut self, dt: f32) -> bool {
+        // Small steps keep it stable on slow devices.
+        for _ in 0..4 {
+            for [x, v, goal] in self.springs.values_mut() {
+                // In quickly without a bounce, back with one.
+                let (stiff, damp) = if *goal > 0.5 { (900.0, 52.0) } else { (520.0, 21.0) };
+                *v += ((*goal - *x) * stiff - *v * damp) * dt * 0.25;
+                *x += *v * dt * 0.25;
+            }
+        }
+        self.springs.retain(|_, [x, v, goal]| *goal > 0.0 || x.abs() > 0.004 || v.abs() > 0.05);
+        self.springs.values().any(|[x, v, goal]| (*goal - *x).abs() > 0.004 || v.abs() > 0.05)
+    }
+
+    /// Scales around a point in addition to the current zoom, which is returned.
+    pub fn scale(&mut self, k: f32, at: Vec2) -> (f32, Vec2) {
+        let old = self.zoom;
+        let (z, pivot) = old;
+        let all = z * k;
+        // One zoom that does the same as both.
+        self.zoom = (all, if (1.0 - all).abs() < 1e-4 { at } else { (at * z * (1.0 - k) + pivot * (1.0 - z)) / (1.0 - all) });
+        old
+    }
+
     /// Nothing reacts to a finger while this is on.
     pub fn block(&mut self, on: bool) {
         self.claimed = on;
@@ -372,5 +409,39 @@ impl Canvas {
 
     pub fn holds(&self, id: u32) -> bool {
         self.hot == Some(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_zooms_are_like_one() {
+        let mut c = Canvas { zoom: (0.8, vec2(100.0, 50.0)), ..Canvas::default() };
+        let p = vec2(30.0, 70.0);
+        let (at, k) = (vec2(20.0, 90.0), 0.9);
+        let inner = (p - at) * k + at;
+        let both = (inner - c.zoom.1) * c.zoom.0 + c.zoom.1;
+        c.scale(k, at);
+        assert!(both.distance((p - c.zoom.1) * c.zoom.0 + c.zoom.1) < 1e-3);
+    }
+
+    #[test]
+    fn a_button_springs_back_and_rests() {
+        let mut c = Canvas::default();
+        for _ in 0..30 {
+            c.feel(1, true);
+            c.tick(0.016);
+        }
+        assert!((c.feel(1, true) - 1.0).abs() < 0.05);
+        c.feel(1, false);
+        let mut low = 0.0f32;
+        for _ in 0..80 {
+            c.tick(0.05);
+            low = low.min(c.feel(1, false));
+        }
+        assert!((-0.4..-0.02).contains(&low), "{low}");
+        assert!(!c.tick(0.016), "it still moves");
     }
 }

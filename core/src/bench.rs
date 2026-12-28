@@ -2,6 +2,7 @@
 
 use crate::canvas::Canvas;
 use crate::cat::{self, Cat};
+use crate::coat::Coat;
 use crate::gfx::{Draw, Gfx, Light, MeshId, Pass};
 use crate::hands;
 use crate::kit;
@@ -101,6 +102,8 @@ enum Grab {
     Drag { item: ItemId, from: Option<SlotId> },
     Screw { slot: SlotId, tighten: bool, angle: f32 },
     Rub { item: ItemId },
+    /// The brush is on the object.
+    Paint,
 }
 
 struct Camera {
@@ -220,6 +223,14 @@ pub struct Bench {
     grip: Option<(ItemId, Vec3)>,
     /// Parts with wet paint: their former colours and how far the new one has spread.
     wet: Vec<Wet>,
+    /// Better tools, set it before `attach`.
+    pub help: rack::Help,
+    /// The object is being painted. Nothing on it moves meanwhile.
+    pub coat: Option<Coat>,
+    /// Parts whose repair disappeared under new paint.
+    hidden: Vec<usize>,
+    /// Meshes to delete with the next picture.
+    trash: Vec<MeshId>,
 }
 
 struct Wet {
@@ -296,7 +307,7 @@ impl Bench {
             idle_turn: false, tall: true, locked: false, style: rack::Style::default(),
             cam: Camera { vp: Mat4::IDENTITY, inv: Mat4::IDENTITY, eye: Vec3::Y, w: 1.0, h: 1.0 },
             dist: 10.0, homes, rack, dish: rest, mug: None, carton: None, jolt: 0.0, cloth: Cloth::default(), cat: Cat::default(), decor: Default::default(), tap: None, still: 0.0, sparks: vec![], rng, time: 0.0, alive: None, ready: false,
-            cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None, wet: vec![],
+            cues: vec![], note: None, hint: None, hint_time: 0.0, guide: false, flash: vec![], entrance: 0.0, density: 1.0, ticks: 0, rubbed: 0.0, grip: None, wet: vec![], help: rack::Help::default(), coat: None, hidden: vec![], trash: vec![],
         }
     }
 
@@ -306,6 +317,9 @@ impl Bench {
             l.gpu = upload(gfx, &l.cpu);
         }
         self.cat.attach(gfx);
+        // Those of a lost surface are gone.
+        self.coat.as_mut().map(Coat::meshes);
+        self.trash.clear();
         use kit::*;
         let m = |gfx: &mut Gfx, s: Vec<crate::model::Shape>| upload(gfx, &Mesh::build(&s));
         let dressed = |mut s: Vec<crate::model::Shape>| { rack::dress(&mut s, self.style.tools); s };
@@ -326,7 +340,7 @@ impl Bench {
             .map(|(x, y): (f32, f32)| Vertex { pos: [x, y, 0.0], nrm: [0, 0, 127, 0], col: [255; 4], uv: [x * 0.3, y * 0.3] })
             .to_vec();
         self.tools = Some(Tools {
-            rack: self.rack.iter().map(|t| m(gfx, dressed(rack::tool(t.kind).0))).collect(),
+            rack: self.rack.iter().map(|t| m(gfx, dressed(if self.help.has(t.kind) { rack::better(t.kind) } else { rack::tool(t.kind).0 }))).collect(),
             dish: m(gfx, dressed(rack::dish())),
             mug: m(gfx, rack::mug_of(self.style.mug)),
             decor: scene::of(self.repair.level.id).map(|s| s.things().map(|t| upload(gfx, &Mesh::detailed(&t, 0.6)))).unwrap_or_default(),
@@ -348,6 +362,7 @@ impl Bench {
             l.gpu.drain(..).for_each(|m| gfx.remove(m.0));
         }
         self.cat.release(gfx);
+        self.trash.drain(..).chain(self.coat.as_mut().map(Coat::meshes).unwrap_or_default()).for_each(|m| gfx.remove(m));
         if let Some(t) = self.tools.take() {
             for m in t.rack.into_iter().flatten().chain(t.dish).chain(t.mug).chain(t.decor.into_iter().flatten()).chain(t.carton).chain(t.tape).chain(t.drop) {
                 gfx.remove(m.0);
@@ -504,13 +519,14 @@ impl Bench {
             scale: self.zoom,
         };
         if let (Some(t), false) = (self.alive, self.locked) {
+            let still = self.coat.is_some();
             let ease = smooth(t * 1.2 - 0.2);
             // Closer to the middle now that nothing else is on the table.
             if self.tall {
                 o.pos -= UP * 0.4 * ease;
                 o.scale *= 1.0 + 0.12 * ease;
             }
-            for (_, a) in self.repair.level.alive.iter().filter(|a| a.0 == WHOLE) {
+            for (_, a) in self.repair.level.alive.iter().filter(|a| a.0 == WHOLE && !still) {
                 match a {
                     Alive::Bob(v) => o.pos += o.rot * Vec3::from(*v) * (t * 2.6).sin() * ease,
                     // Shakes for a moment, then rests.
@@ -541,7 +557,7 @@ impl Bench {
                 at += hands::off_station(item);
             }
         }
-        if let Some(t) = self.alive {
+        if let Some(t) = self.alive.filter(|_| self.coat.is_none()) {
             let ease = smooth(t * 1.2 - 0.2);
             for (_, a) in self.repair.level.alive.iter().filter(|a| a.0 == part.id) {
                 match a {
@@ -786,6 +802,11 @@ impl Bench {
             self.cat.stroke(&mut self.cues);
             return;
         }
+        if self.coat.as_ref().is_some_and(|c| !c.finished()) && !self.locked && self.brush(px) {
+            self.grab = Grab::Paint;
+            self.cues.push(Cue::Pick);
+            return;
+        }
         if self.locked || self.alive.is_some() {
             self.tap = Some(px);
             self.grab = Grab::Turn;
@@ -846,6 +867,17 @@ impl Bench {
         match self.grab {
             Grab::None => {}
             Grab::Stroke => self.cat.stroke(&mut self.cues),
+            Grab::Paint => {
+                let n = (step.length() / (12.0 * self.density)).ceil().clamp(1.0, 6.0);
+                for i in 1..=n as i32 {
+                    self.brush(before.lerp(px, i as f32 / n));
+                }
+                self.rubbed += step.length() / self.density;
+                if self.rubbed > 60.0 {
+                    self.rubbed = 0.0;
+                    self.cues.push(if self.help.spray { Cue::Oil } else { Cue::Rub });
+                }
+            }
             Grab::Maybe { item, start } => {
                 if px.distance(start) < 8.0 * self.density {
                     return;
@@ -883,7 +915,7 @@ impl Bench {
                     let c = self.cam.project(self.views[item].pose.matrix().transform_point3(self.views[item].spots[0].a));
                     let (a, b) = (before - c, px - c);
                     if a.length().min(b.length()) > 6.0 * self.density {
-                        self.treat(item, 0, a.angle_to(b).abs() / TAU * k);
+                        self.treat(item, 0, a.angle_to(b).abs() / TAU * k * self.repair.items[item].flaw.map_or(1.0, |f| self.help.speed(f)));
                     }
                 }
                 for k in [0.5, 1.0] {
@@ -985,7 +1017,7 @@ impl Bench {
             }
             if hold.is_none() && flaw != Fault::Slipped && d < reach && done < 1.0 {
                 let gain = moved / self.density / if flaw == Fault::Cracked { 36.0 } else { 80.0 };
-                self.treat(i, k, gain);
+                self.treat(i, k, gain * self.help.speed(flaw));
             }
         }
         if flaw == Fault::Slipped {
@@ -1105,7 +1137,7 @@ impl Bench {
                     self.burst(at, 1, 0xE9E4EC);
                 }
             }
-            self.treat(i, k, dt / seconds);
+            self.treat(i, k, dt / seconds * self.repair.items[i].flaw.map_or(1.0, |f| self.help.speed(f)));
         }
         self.rub(i, self.pointer, 0.0);
     }
@@ -1118,6 +1150,7 @@ impl Bench {
     }
 
     fn turn_screw(&mut self, slot: SlotId, tighten: bool, by: f32) {
+        let by = by * if self.help.driver { 1.9 } else { 1.0 };
         let s = &mut self.repair.slots[slot];
         let Some(item) = s.item else { return };
         s.tight = (s.tight + if tighten { by } else { -by }).clamp(0.0, 1.0);
@@ -1148,6 +1181,7 @@ impl Bench {
         match std::mem::replace(&mut self.grab, Grab::None) {
             Grab::Maybe { item, .. } => self.tapped(item),
             Grab::Drag { item, from } => self.dropped(item, from),
+            Grab::Paint => self.lay_down(),
             Grab::Turn => {
                 self.aim = (self.pitch, self.yaw);
                 if self.tap.take().is_some_and(|t| t.distance(self.pointer) < 8.0 * self.density) && self.alive.is_some_and(|t| t > 1.0) && !self.locked
@@ -1170,6 +1204,72 @@ impl Bench {
         }
         self.grab = Grab::None;
         self.second = None;
+        if let Some(c) = &mut self.coat {
+            c.hold(None);
+        }
+    }
+
+    /// Begins to paint the finished object. `plain` is how it was made.
+    pub fn start_coat(&mut self, plain: &Level, look: Option<u32>) {
+        self.coat = Some(Coat::new(plain, &self.repair.level, look, self.help.spray));
+        self.aim = (self.repair.level.view.0.to_radians(), self.repair.level.view.1.to_radians() + ((self.yaw - self.repair.level.view.1.to_radians()) / TAU).round() * TAU);
+        self.settle();
+    }
+
+    /// Ends it at once, for everybody who does not want to paint.
+    pub fn drop_coat(&mut self) {
+        if let Some(mut c) = self.coat.take() {
+            self.trash.append(&mut c.meshes());
+            self.settle();
+        }
+    }
+
+    /// Moving parts glide to where they are now.
+    fn settle(&mut self) {
+        for i in 0..self.views.len() {
+            if self.repair.items[i].slot.is_some_and(|s| self.repair.level.alive.iter().any(|a| a.0 == self.repair.part(s).id)) {
+                self.go(i);
+            }
+        }
+    }
+
+    /// Paints where the finger is. Returns whether it is on the object.
+    fn brush(&mut self, px: Vec2) -> bool {
+        let Some(i) = self.pick(px).filter(|&i| self.repair.items[i].slot.is_some()) else { return false };
+        let Some((_, p)) = self.hit(i, px) else { return false };
+        let world = self.views[i].pose.matrix().transform_point3(p);
+        let o = self.object();
+        let at = o.matrix().inverse().transform_point3(world);
+        let out = (o.rot * at).normalize_or(TO_EYE);
+        if let Some(c) = &mut self.coat {
+            c.stroke(at);
+            if !c.finished() {
+                c.hold(Some((world, out)));
+            }
+        }
+        true
+    }
+
+    /// The brush leaves the object, which turns to where paint is missing.
+    fn lay_down(&mut self) {
+        let turn = self.object().rot;
+        let Some(c) = &mut self.coat else { return };
+        c.hold(None);
+        if let Some(side) = c.next_side(turn) {
+            self.show_side(side);
+        }
+    }
+
+    /// Where a point of a part is on the screen.
+    pub fn point_of(&self, part: usize, p: Vec3) -> Vec2 {
+        self.cam.project(self.seat(part).matrix().transform_point3(p))
+    }
+
+    /// Something golden around the middle of the screen.
+    pub fn sparkle(&mut self, px: Vec2, n: usize) {
+        let at = self.cam.on_plane(px, CENTER + TO_EYE * self.repair.level.size * 0.4, TO_EYE);
+        self.burst(at, n, 0xF2C14E);
+        self.burst(at, n / 2, 0xFFFFFF);
     }
 
     /// Two fingers: zoom.
@@ -1404,8 +1504,19 @@ impl Bench {
         for w in &mut self.wet {
             w.k = (w.k + dt * 1.7).min(1.0);
         }
+        if let Some(c) = &mut self.coat {
+            let was = c.finished();
+            if c.update(dt) {
+                self.hidden.extend(c.parts());
+                // From now on the simple meshes have the same colours.
+                self.drop_coat();
+            } else if c.finished() && !was || c.finished() && self.grab == Grab::Paint {
+                self.grab = Grab::None;
+            }
+            busy = true;
+        }
         self.still += dt;
-        let showing = self.alive.is_some() && !self.locked && self.still > 3.0;
+        let showing = self.alive.is_some() && !self.locked && self.still > 3.0 && self.coat.is_none();
         if (self.idle_turn || showing) && self.grab == Grab::None {
             self.yaw += dt * 0.25;
             self.aim.1 = self.yaw;
@@ -1554,7 +1665,7 @@ impl Bench {
 
     /// Notes rise from things that play music, and long sounds start again.
     fn sing(&mut self, dt: f32) {
-        let Some(t) = self.alive.filter(|_| !self.locked) else { return };
+        let Some(t) = self.alive.filter(|_| !self.locked && self.coat.is_none()) else { return };
         let before = t - dt;
         let voice = self.repair.level.voice;
         let long = matches!(voice, Voice::Song | Voice::MusicBox | Voice::Radio | Voice::Tick | Voice::Whirr);
@@ -1642,7 +1753,8 @@ impl Bench {
             glow = glow.max(f.1 * (f.1 * 14.0).sin().abs());
         }
         for &(mesh, pass) in &self.looks[item.part].gpu {
-            let mut d = Draw::new(mesh, model, pass);
+            let coat = self.coat.as_ref().filter(|_| pass == Pass::Solid).and_then(|c| c.mesh(item.part));
+            let mut d = Draw::new(coat.unwrap_or(mesh), model, pass);
             d.worn = if item.worn { 0.85 } else { 0.0 };
             d.glow = if pass == Pass::Lit { shine } else { glow };
             if beam {
@@ -1658,6 +1770,13 @@ impl Bench {
             if t.hands.iter().any(|h| h.item == i) {
                 break;
             } else if item.flaw == Some(Fault::Cracked) {
+                if self.hidden.contains(&item.part) {
+                    break;
+                }
+                let under = 1.0 - self.coat.as_ref().and_then(|c| c.covers(item.part, (s.a + s.b) * 0.5)).unwrap_or(0.0);
+                if under < 0.02 {
+                    continue;
+                }
                 let ab = s.b - s.a;
                 // Thin at both ends.
                 let wide = 0.45 + 0.75 * ((k as f32 + 0.5) / v.spots.len() as f32 * PI).sin();
@@ -1667,11 +1786,11 @@ impl Bench {
                     model * Mat4::from_cols((x * len).extend(0.0), (y * w).extend(0.0), x.cross(y).extend(0.0), (s.a + s.normal * lift).extend(1.0))
                 };
                 let mut d = Draw::new(t.seam, bar(ab.length() * 1.06, 0.05 * wide, 0.012), Pass::Glass);
-                d.tint = vec3(0.16, 0.11, 0.13).extend(1.0 - done * 0.9);
+                d.tint = vec3(0.16, 0.11, 0.13).extend((1.0 - done * 0.9) * under);
                 out.push(d);
                 if *done > 0.0 {
                     let mut d = Draw::new(t.seam, bar(ab.length() * 1.08 * done, 0.07 * wide, 0.016), Pass::Glass);
-                    d.tint = vec3(1.0, 0.80, 0.34).extend(1.0);
+                    d.tint = vec3(1.0, 0.80, 0.34).extend(under);
                     d.glow = 0.25;
                     out.push(d);
                 }
@@ -1714,6 +1833,10 @@ impl Bench {
     }
 
     pub fn draw(&mut self, gfx: &mut Gfx, theme: &Theme) {
+        self.trash.drain(..).for_each(|m| gfx.remove(m));
+        if let Some(c) = &mut self.coat {
+            c.refresh(gfx);
+        }
         if !self.wet.is_empty() {
             self.dry(gfx);
         }
@@ -1734,6 +1857,9 @@ impl Bench {
         let mut draws = Vec::with_capacity(64);
         for i in 0..self.views.len() {
             self.item_draws(i, &mut draws);
+        }
+        if let Some(c) = &self.coat {
+            c.draws(&mut draws);
         }
         let ready = matches!(self.grab, Grab::Drag { .. });
         if let Grab::Drag { item, .. } = self.grab {

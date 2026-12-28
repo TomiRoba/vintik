@@ -28,5 +28,11 @@ Every line of the story can have a recording. A line without one is only shown a
 | Mira | A girl of about 8, quick and curious |
 | Leon | A man of about 35, soft and thoughtful |
 | Sam | A young person of about 20, energetic, talks fast |
+| Nadia | A woman of about 45, warm, thoughtful |
+| Arun | A boy of about 14, eager, a little breathless |
+| Tashi | A man of about 50, cheerful, in no hurry |
+| Hana | A woman of about 30, quiet and clear |
+| Stepan, conductor | A man over 55, solemn, proud of his timetable |
+| Rosa | A woman over 70, lively, used to giving orders on the phone |
 
 Only use recordings whose license allows publishing them under the license of this project, and never imitate the voice of a real person without their permission.

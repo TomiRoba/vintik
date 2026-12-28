@@ -11,13 +11,16 @@ use crate::gfx::Gfx;
 use crate::lang::{Lang, LANGUAGES};
 use crate::levels;
 use crate::model::{Fault, Kind, Tool};
+use crate::note;
 use crate::paint;
 use crate::rack;
 use crate::repair::{effort, random_faults, Action, Rng};
+use crate::road::{self, Ride, Road};
 use crate::room::{self, Room};
 use crate::scene::{self, Scene};
 use crate::season::{self, Season};
 use crate::secrets;
+use crate::stop::Stop;
 use crate::story::{self, Who, CHAPTERS};
 use crate::theme::{self, Surface, THEMES};
 use glam::{vec2, Vec2, Vec3};
@@ -42,7 +45,14 @@ enum Screen {
     /// The screw of the logo makes a little machine run.
     Intro,
     Title,
+    /// Who is going to travel?
+    Hero,
+    /// The film about the van, or the way to the next chapter.
+    Road(Ride),
+    /// A customer at the window of the van.
     Talk { outro: bool, line: usize },
+    /// The thing stands on the shelf, and the note says what to do.
+    Note,
     Work,
     /// The mended object at work, to look at from all sides.
     Show,
@@ -60,7 +70,25 @@ enum Mode { Story(usize), Free(usize), Look(usize) }
 enum Start { New, Again, Resume }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sheet { Pause, Win }
+enum Sheet { Pause, Win, Note }
+
+/// The last steps with a mended object.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage { Paint, Seal, Admire }
+
+/// The sticker on its way from the roll to the object.
+#[derive(Default)]
+struct Seal {
+    place: Option<paint::Place>,
+    /// Under the finger, in points.
+    held: Option<Vec2>,
+    /// From where it flies, and for how long already.
+    fly: Option<(Vec2, f32)>,
+}
+
+/// What the curtain opens to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Next { Title, Open(Mode, Start), Go(Screen) }
 
 /// State of the self update, reported by the platform.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,7 +125,7 @@ pub struct App {
     closing: Sheet,
     screen_k: f32,
     /// Runs from 0 to 1 while a new bench replaces the old one behind a curtain.
-    curtain: Option<(f32, Option<(Mode, Start)>)>,
+    curtain: Option<(f32, Next)>,
     pub settings: Settings,
     lang: Lang,
     /// Next chapter of the story.
@@ -142,7 +170,21 @@ pub struct App {
     weather: f32,
     /// Seconds since the game started, and what is shown then.
     intro: f32,
+    stage: Stage,
+    seal: Seal,
     logo: Intro,
+    road: Road,
+    stop: Stop,
+    /// Seconds on the road, whether the film was seen, and what follows it.
+    ride: f32,
+    seen: bool,
+    after: Next,
+    /// How much the man is chosen instead of the woman, and how fast that changes.
+    hero: (f32, f32),
+    /// The first line waits until the customer is there.
+    unsaid: bool,
+    /// Seconds since the screen was opened: things on it appear one after another.
+    since: f32,
     faults: Vec<(String, Fault)>,
     /// A repair that was put aside, see `keep_work`.
     work: String,
@@ -185,7 +227,7 @@ impl App {
             curtain: None, lang: Lang::new(settings.lang), settings, chapter: (num("chapter", 0.0) as usize).min(CHAPTERS.len()), mended, keep, palette: paint::Panel::default(), stale: vec![], found: None, room: Room::default(), wages: (0, 0.0),
             size: (1, 1), density: 1.0, insets: [0.0; 4], touches: VecDeque::new(), fingers: HashMap::new(), on_bench: false, scroll: (0.0, 0.0), dragging: None,
             rng: Rng(seed | 1), time: 0.0, cues: vec![], dirty: true, save: false, win_at: None, update: Update::None, check: None, ask: false, tier: num("tier", 2.0).clamp(0.0, 2.0) as u8,
-            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, logo: Intro::default(), faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
+            slow: (0.0, 0), awake: 1.0, slider: None, painted: None, season: None, rest: 0.0, weather: 0.0, intro: 0.0, stage: Stage::Admire, seal: Seal::default(), logo: Intro::default(), road: Road::default(), stop: Stop::default(), ride: 0.0, seen: num("road", 0.0) > 0.0, after: Next::Title, hero: (0.0, 0.0), unsaid: false, since: 9.0, faults: vec![], work: kv.get("work").unwrap_or(&"").to_string(), tool: (None, 0.0), say: None, speaking: false,
         }
     }
 
@@ -194,8 +236,8 @@ impl App {
         let mut mended: Vec<_> = self.mended.iter().map(String::as_str).collect();
         mended.sort_unstable();
         format!(
-            "music={}\nsound={}\ntrack={}\nmood={}\nwoman={}\nlang={}\nhaptics={}\ndark={}\nchapter={}\nmended={}\ntier={}\nwork={}\n{}",
-            s.music, s.sound, s.track, s.mood.map_or(-1, |m| m as i32), i32::from(s.woman), LANGUAGES[s.lang].code, i32::from(s.haptics), i32::from(s.dark), self.chapter, mended.join(","), self.tier, self.work, self.keep.save()
+            "music={}\nsound={}\ntrack={}\nmood={}\nwoman={}\nlang={}\nhaptics={}\ndark={}\nchapter={}\nmended={}\ntier={}\nroad={}\nwork={}\n{}",
+            s.music, s.sound, s.track, s.mood.map_or(-1, |m| m as i32), i32::from(s.woman), LANGUAGES[s.lang].code, i32::from(s.haptics), i32::from(s.dark), self.chapter, mended.join(","), self.tier, i32::from(self.seen), self.work, self.keep.save()
         )
     }
 
@@ -210,6 +252,8 @@ impl App {
         let mut gfx = Gfx::new(gl, self.tier)?;
         self.painted = None;
         self.logo.forget();
+        self.road.forget();
+        self.stop.forget();
         self.room.forget();
         self.bench.attach(&mut gfx);
         self.canvas.forget_glyphs();
@@ -259,7 +303,7 @@ impl App {
             return true;
         }
         match (self.screen, self.sheet) {
-            (_, Some(Sheet::Pause)) => self.sheet = None,
+            (_, Some(Sheet::Pause | Sheet::Note)) => self.sheet = None,
             (Screen::Title, _) => return false,
             (Screen::Work, None) => self.sheet = Some(Sheet::Pause),
             (Screen::Show, None) if self.palette.open => self.palette.open = false,
@@ -268,6 +312,8 @@ impl App {
             (Screen::Shelf, _) => self.go(Screen::Title),
             (Screen::Room, _) if self.room.shop => self.room.shop = false,
             (Screen::Room, _) => self.go(Screen::Title),
+            // The game goes on where the film would have led to.
+            (Screen::Road(_), _) => self.arrive(),
             _ => self.leave(),
         }
         true
@@ -310,36 +356,87 @@ impl App {
         self.screen = s;
         self.palette.open = false;
         self.screen_k = 0.0;
+        self.since = 0.0;
         self.sheet = None;
         self.scroll.1 = 0.0;
+    }
+
+    /// Closes the curtain, and opens it for something else.
+    fn pass(&mut self, to: Next) {
+        self.curtain = Some((0.0, to));
+    }
+
+    /// After the logo: the first time everybody sees who travels, and how it began.
+    fn enter(&mut self) {
+        if self.seen {
+            self.pass(Next::Title);
+        } else {
+            let new = self.chapter == 0 && self.mended.is_empty() && self.kept().is_none();
+            self.choose(if new { Next::Open(Mode::Story(0), Start::New) } else { Next::Title });
+        }
+    }
+
+    fn choose(&mut self, after: Next) {
+        self.after = after;
+        self.hero = (f32::from(!self.settings.woman), 0.0);
+        self.pass(Next::Go(Screen::Hero));
+    }
+
+    /// The end of a film or a trip.
+    fn arrive(&mut self) {
+        if self.curtain.is_some() {
+            return;
+        }
+        if self.screen == Screen::Road(Ride::Film) {
+            self.seen = true;
+            self.save = true;
+        }
+        self.pass(self.after);
+    }
+
+    /// Drives to the place of a chapter.
+    fn travel(&mut self, chapter: usize) {
+        let to = Next::Open(Mode::Story(chapter), Start::New);
+        if !self.seen {
+            self.choose(to);
+        } else if chapter == 0 && self.chapter == 0 {
+            // The film has just been seen.
+            self.pass(to);
+        } else if chapter == 0 {
+            self.after = to;
+            self.pass(Next::Go(Screen::Road(Ride::Film)));
+        } else {
+            self.after = to;
+            self.pass(Next::Go(Screen::Road(Ride::Trip(chapter - 1, chapter))));
+        }
     }
 
     fn leave(&mut self) {
         self.keep_work();
         self.hush();
         self.sheet = None;
-        self.curtain = Some((0.0, None));
+        self.pass(Next::Title);
     }
 
     /// Opens an object behind the curtain.
     pub fn start_story(&mut self, chapter: usize) {
-        self.curtain = Some((0.0, Some((Mode::Story(chapter.min(CHAPTERS.len() - 1)), Start::New))));
+        self.pass(Next::Open(Mode::Story(chapter.min(CHAPTERS.len() - 1)), Start::New));
     }
 
     pub fn start_free(&mut self, level: usize) {
-        self.curtain = Some((0.0, Some((Mode::Free(level), Start::New))));
+        self.pass(Next::Open(Mode::Free(level), Start::New));
     }
 
     /// Goes on with the repair that was put aside.
     pub fn carry_on(&mut self) {
         if let Some(mode) = self.kept().map(|k| k.0) {
-            self.curtain = Some((0.0, Some((mode, Start::Resume))));
+            self.pass(Next::Open(mode, Start::Resume));
         }
     }
 
     /// Shows a mended object once more.
     pub fn start_look(&mut self, level: usize) {
-        self.curtain = Some((0.0, Some((Mode::Look(level), Start::New))));
+        self.pass(Next::Open(Mode::Look(level), Start::New));
     }
 
     /// Remembers a repair that is not finished yet.
@@ -474,7 +571,13 @@ impl App {
                     Mode::Story(c) => levels::index(CHAPTERS[c].level).expect("level of the chapter"),
                     Mode::Free(i) | Mode::Look(i) => i,
                 };
-                let level = self.level(i);
+                let mut level = self.level(i);
+                if !matches!(mode, Mode::Look(_)) {
+                    // The guarantee is put on again when the work is done.
+                    let look = crate::keep::Look { sticker: None, ..self.keep.looks.get(level.id).copied().unwrap_or_default() };
+                    level = levels::ALL[i]();
+                    paint::apply(&mut level, &look);
+                }
                 let kept = if start == Start::Resume { self.kept().map(|k| (k.1, k.2.to_string())) } else { None };
                 self.faults = match (mode, kept) {
                     (_, Some(k)) => { state = Some(k.1); k.0 }
@@ -493,6 +596,7 @@ impl App {
             }
         };
         bench.style = rack::Style::of(&self.keep);
+        bench.help = rack::Help::of(&self.keep);
         if let Some(gfx) = &mut self.gfx {
             self.bench.release(gfx);
             bench.attach(gfx);
@@ -510,13 +614,15 @@ impl App {
             None => self.go(Screen::Title),
             Some((mode, _)) => {
                 self.mode = mode;
+                self.stage = Stage::Admire;
                 if let Mode::Look(_) = mode {
                     self.bench.play_again();
                     self.go(Screen::Show);
                 } else if let (Mode::Story(c), None) = (mode, state) {
                     self.bench.locked = true;
                     self.go(Screen::Talk { outro: false, line: 0 });
-                    self.speak(c, false, 0);
+                    self.stop.enter(c, false);
+                    self.unsaid = true;
                 } else {
                     self.go(Screen::Work);
                 }
@@ -540,6 +646,8 @@ impl App {
             self.room.update(dt, self.keep.coins);
             busy = true;
         }
+        busy |= self.visit(dt);
+        self.finishing(dt);
         self.cues.append(&mut self.bench.cues);
         self.look_inside();
         if self.bench.alive.is_some() && self.screen == Screen::Work && self.win_at.is_none() {
@@ -564,6 +672,10 @@ impl App {
     /// When nothing needs a new picture at once: seconds until the cat and the weather would like one.
     /// They go on slowly for a while, then only the cat stirs now and then, and at last everything rests.
     pub fn nap(&self) -> Option<f32> {
+        if matches!(self.screen, Screen::Hero | Screen::Road(_) | Screen::Talk { .. } | Screen::Note) && self.rest < 600.0 {
+            // People breathe and blink.
+            return Some(0.033);
+        }
         let still = matches!(self.screen, Screen::Shelf | Screen::Intro) || self.sheet.is_some() || !(self.bench.lively() || self.season.is_some());
         if still || self.rest > 600.0 && !self.bench.stirs() {
             return None;
@@ -587,7 +699,9 @@ impl App {
             self.tool.0 = tool;
         }
         step(&mut self.tool.1, f32::from(tool.is_some()), 6.0);
-        let mut busy = step(&mut self.sheet_k, f32::from(self.sheet.is_some()), 5.0);
+        let mut busy = step(&mut self.sheet_k, f32::from(self.sheet.is_some()), 5.0) | self.canvas.tick(dt);
+        busy |= self.since < 1.2;
+        self.since += dt;
         if self.sheet == Some(Sheet::Win) && self.wages.1 < 1.5 {
             self.wages.1 += dt;
             busy = true;
@@ -607,7 +721,11 @@ impl App {
         if let Some((k, to)) = self.curtain {
             let next = k + dt * 2.6;
             if k < 0.5 && next >= 0.5 {
-                self.open(to);
+                match to {
+                    Next::Title => self.open(None),
+                    Next::Open(mode, start) => self.open(Some((mode, start))),
+                    Next::Go(screen) => self.turn_to(screen),
+                }
             }
             self.curtain = (next < 1.0).then_some((next, to));
             busy = true;
@@ -615,7 +733,71 @@ impl App {
         busy
     }
 
+    fn turn_to(&mut self, screen: Screen) {
+        match screen {
+            Screen::Talk { outro: true, .. } => if let Mode::Story(c) = self.mode { self.stop.enter(c, true) },
+            Screen::Work => self.bench.locked = false,
+            Screen::Room => {
+                self.scroll = (0.0, 0.0);
+                self.room.enter(&self.keep);
+                (self.room.shop, self.room.page) = (true, 2);
+            }
+            _ => {}
+        }
+        self.ride = 0.0;
+        self.go(screen);
+    }
+
+    /// Moves the customers. Returns whether something important moves.
+    fn visit(&mut self, dt: f32) -> bool {
+        match self.screen {
+            Screen::Hero => {
+                let goal = f32::from(!self.settings.woman);
+                for _ in 0..4 {
+                    self.hero.1 += ((goal - self.hero.0) * 190.0 - self.hero.1 * 17.0) * dt * 0.25;
+                    self.hero.0 += self.hero.1 * dt * 0.25;
+                }
+                self.ride += dt;
+                self.hero.1.abs() > 0.02
+            }
+            Screen::Talk { outro, line } => {
+                let Mode::Story(c) = self.mode else { return false };
+                let was = self.stop.ready();
+                self.stop.update(dt, &mut self.cues);
+                if self.unsaid && self.stop.ready() {
+                    self.unsaid = false;
+                    self.speak(c, false, 0);
+                }
+                if !was && self.stop.ready() {
+                    // Now the card with the words appears.
+                    self.screen_k = 0.0;
+                }
+                let lines = if outro { CHAPTERS[c].outro } else { CHAPTERS[c].intro };
+                if self.sheet.is_none() {
+                    if let Some((who, text)) = lines.get(line) {
+                        self.stop.say(*who, story::line_id(&CHAPTERS[c], outro, line, None), text);
+                    }
+                }
+                !self.stop.ready() || self.since < 3.0 || self.stop.speaking()
+            }
+            Screen::Note => {
+                self.stop.update(dt, &mut self.cues);
+                self.since < 3.0
+            }
+            _ => false,
+        }
+    }
+
     fn play_logo(&mut self, dt: f32) -> bool {
+        if let Screen::Road(ride) = self.screen {
+            let old = self.ride;
+            self.ride += dt;
+            road::cues(ride, old, self.ride, &mut self.cues);
+            if ride != Ride::Film && self.ride > road::TRIP_END {
+                self.arrive();
+            }
+            return self.ride < road::FILM_END;
+        }
         if self.screen != Screen::Intro {
             return false;
         }
@@ -623,7 +805,7 @@ impl App {
         self.intro = now;
         intro::cues(old, now, &mut self.cues);
         if now > intro::END && self.curtain.is_none() {
-            self.curtain = Some((0.0, None));
+            self.enter();
         }
         true
     }
@@ -639,18 +821,84 @@ impl App {
         }
         self.work.clear();
         self.save = true;
+        self.stage = Stage::Paint;
+        let id = self.bench.repair.level.id;
+        let plain = levels::ALL[levels::index(id).unwrap_or(0)]();
+        self.bench.start_coat(&plain, self.keep.looks.get(id).and_then(|l| l.paint));
         self.go(Screen::Show);
+    }
+
+    /// Paint, sticker, and then the object shows what it can do.
+    fn finishing(&mut self, dt: f32) {
+        if self.screen != Screen::Show {
+            return;
+        }
+        if self.stage == Stage::Paint && self.bench.coat.is_none() {
+            self.stage = Stage::Seal;
+            self.since = 0.0;
+            self.cues.push(Cue::Healed);
+            let place = paint::place(&self.bench.repair.level);
+            self.bench.sparkle(self.canvas.size * 0.5 * self.canvas.s, 16);
+            if let Some(p) = &place {
+                self.bench.show_side(p.2 * Vec3::Z);
+            }
+            self.seal = Seal { place, ..Seal::default() };
+        }
+        if let (Stage::Seal, Some((_, t))) = (self.stage, &mut self.seal.fly) {
+            *t += dt;
+            if *t >= 0.5 {
+                self.stick();
+            }
+        }
+    }
+
+    /// Now there is a guarantee on it.
+    fn stick(&mut self) {
+        let id = self.bench.repair.level.id;
+        let i = levels::index(id).unwrap_or(0);
+        if let Some(at) = self.seal_target(&self.canvas) {
+            self.bench.sparkle(at.0 * self.canvas.s, 10);
+        }
+        self.keep.looks.entry(id.to_string()).or_default().sticker = Some(paint::GUARANTEE);
+        self.bench.recolour(self.level(i));
+        self.bench.play_again();
+        self.stale.push(i);
+        self.cues.extend([Cue::Snap, Cue::Win]);
+        self.seal = Seal::default();
+        self.stage = Stage::Admire;
+        self.since = 0.0;
+        self.save = true;
+    }
+
+    /// Where the sticker belongs, and its radius, in points.
+    fn seal_target(&self, c: &Canvas) -> Option<(Vec2, f32)> {
+        let (part, at, turn, r) = self.seal.place?;
+        let mid = self.bench.point_of(part, at) / c.s;
+        let edge = self.bench.point_of(part, at + turn * Vec3::Y * r) / c.s;
+        Some((mid, mid.distance(edge).max(8.0)))
+    }
+
+    /// Where the roll of stickers lies.
+    fn seal_home(c: &Canvas) -> Vec2 {
+        let done = wide_button(c);
+        vec2(done.center().x, done.y - 66.0)
     }
 
     /// The player has looked at the mended object long enough.
     fn admired(&mut self) {
         match self.mode {
-            Mode::Story(c) => {
+            Mode::Story(c) if self.curtain.is_none() => {
+                self.bench.drop_coat();
                 self.bench.locked = true;
-                self.go(Screen::Talk { outro: true, line: 0 });
+                self.pass(Next::Go(Screen::Talk { outro: true, line: 0 }));
                 self.speak(c, true, 0);
             }
-            Mode::Free(_) => self.sheet = Some(Sheet::Win),
+            Mode::Story(_) => {}
+            Mode::Free(_) => {
+                self.bench.drop_coat();
+                self.stage = Stage::Admire;
+                self.sheet = Some(Sheet::Win);
+            }
             Mode::Look(_) => self.go(Screen::Shelf),
         }
     }
@@ -761,9 +1009,14 @@ impl App {
         if self.screen == Screen::Show {
             let done = done_button(&self.canvas);
             let wide = Rect { w: done.w + 58.0, ..done };
+            match self.stage {
+                Stage::Paint if paint::pots_area(&self.canvas, wide).contains(p) => return true,
+                Stage::Seal if App::seal_home(&self.canvas).distance(p) < 58.0 => return true,
+                _ => {}
+            }
             return wide.grow(6.0).contains(p) || self.palette.open && paint::Panel::area(&self.canvas, done).contains(p);
         }
-        p.y < s.y + 66.0 && (p.x < s.x + 70.0 || p.x > s.x + s.w - 126.0)
+        self.name_card(&self.canvas).contains(p) || p.y < s.y + 66.0 && (p.x < s.x + 70.0 || p.x > s.x + s.w - 126.0)
     }
 
     fn set_mood(&mut self, mood: Option<usize>) {
@@ -793,7 +1046,24 @@ impl App {
         } else {
             self.logo.release(&mut gfx);
         }
-        if self.screen == Screen::Room {
+        let dark = self.settings.dark;
+        let on_the_road = matches!(self.screen, Screen::Hero | Screen::Road(_));
+        let at_the_window = matches!(self.screen, Screen::Talk { .. } | Screen::Note);
+        if !on_the_road {
+            self.road.release(&mut gfx);
+        }
+        if !at_the_window {
+            self.stop.release(&mut gfx);
+        }
+        if on_the_road {
+            let ride = if let Screen::Road(r) = self.screen { r } else { Ride::Choice(self.hero.0) };
+            self.road.draw(&mut gfx, self.size, dark, self.settings.woman, ride, self.ride);
+        } else if at_the_window {
+            self.stop.draw(&mut gfx, self.size, dark, beside(&self.canvas), &self.keep);
+        }
+        if on_the_road || at_the_window {
+            self.room.release(&mut gfx);
+        } else if self.screen == Screen::Room {
             let max = self.room.reach(self.canvas.size);
             self.scroll.0 = self.scroll.0.clamp(0.0, max);
             let view = room::View { lang: &self.lang, mended: &self.mended, accent: 0, dark: self.settings.dark, season: self.season.map(|s| s.time), scroll: self.scroll.0 };
@@ -805,7 +1075,7 @@ impl App {
         let mut c = std::mem::take(&mut self.canvas);
         c.begin();
         c.look = if self.settings.dark { DARK } else { LIGHT };
-        if !matches!(self.screen, Screen::Intro | Screen::Room) {
+        if !(on_the_road || at_the_window || matches!(self.screen, Screen::Intro | Screen::Room)) {
             self.bench.draw_sparks(&mut c);
             if let Some(s) = self.season.filter(|_| self.screen != Screen::Shelf) {
                 season::weather(&mut c, s, self.settings.dark, self.time, self.weather);
@@ -824,6 +1094,9 @@ impl App {
                 self.title(&mut c);
                 c.block(false);
             }
+            Screen::Hero => self.choice(&mut c),
+            Screen::Road(ride) => self.road(&mut c, ride),
+            Screen::Note => self.note(&mut c),
             Screen::Talk { .. } if self.sheet_k > 0.0 => {}
             Screen::Talk { outro, line } => self.talk(&mut c, outro, line),
             Screen::Work => self.work(&mut c),
@@ -867,11 +1140,10 @@ impl App {
     fn button_raw(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str, main: bool) -> bool {
         let (tap, held) = c.press(id, r);
         let old = c.zoom;
-        if held {
-            c.zoom = (old.0 * 0.96, r.center());
-        }
+        let press = c.feel(id, held);
+        c.scale(1.0 - 0.055 * press, r.center());
         let (back, ink) = if main { (self.accent(), 0xFFFFFF) } else { (c.look.paper, c.look.ink) };
-        c.shadow(r, r.h * 0.5, 9.0, 0.22);
+        c.shadow(r, r.h * 0.5, 9.0 - 5.0 * press.clamp(0.0, 1.0), 0.22);
         c.rrect(r, r.h * 0.5, back, 1.0);
         let size = c.fit(Face::Bold, 17.0, r.w - 28.0, label);
         c.text(Face::Bold, size, r.center().x, r.center().y + size * 0.35, 0.5, label, ink, 1.0);
@@ -886,10 +1158,9 @@ impl App {
         let r = rect(at.x - 23.0, at.y - 23.0, 46.0, 46.0);
         let (tap, held) = c.press(id, r.grow(4.0));
         let old = c.zoom;
-        if held {
-            c.zoom = (0.92, at);
-        }
-        c.shadow(r, 23.0, 8.0, 0.22);
+        let press = c.feel(id, held);
+        c.scale(1.0 - 0.1 * press, at);
+        c.shadow(r, 23.0, 8.0 - 4.0 * press.clamp(0.0, 1.0), 0.22);
         c.circle(at, 23.0, c.look.paper, 1.0);
         icon.draw(c, at, c.look.ink);
         c.zoom = old;
@@ -923,7 +1194,7 @@ impl App {
             x += c.width(Face::Heading, size, &ch);
         }
         if c.press(5, rect(0.0, 0.0, c.size.x, c.size.y)).0 && self.curtain.is_none() {
-            self.curtain = Some((0.0, None));
+            self.enter();
         }
     }
 
@@ -945,7 +1216,12 @@ impl App {
         let kept = self.kept().map(|k| k.0);
         let resume = kept.map(|_| self.lang.with("Carry on: {}", levels::ALL[levels::index(self.work.split('|').nth(2).unwrap_or("")).unwrap_or(0)]().name));
         let own = matches!(kept, Some(Mode::Story(_)));
-        let [story, shop, cog, extra, home] = title_buttons(c, resume.is_some() && !own);
+        let mut all = title_buttons(c, resume.is_some() && !own);
+        // From below, one after another.
+        for (r, i) in all.iter_mut().zip([1.0, 2.0, 4.0, 0.0, 3.0]) {
+            r.y += (1.0 - spring((self.since - 0.05 - i * 0.055) / 0.42)) * 70.0;
+        }
+        let [story, shop, cog, extra, home] = all;
         if let (Some(label), false) = (&resume, own) {
             if self.button_raw(c, 4, extra, label, true) {
                 self.carry_on();
@@ -965,7 +1241,7 @@ impl App {
                 self.carry_on();
                 return;
             }
-            self.start_story(if self.chapter >= CHAPTERS.len() { 0 } else { self.chapter });
+            self.travel(if self.chapter >= CHAPTERS.len() { 0 } else { self.chapter });
         }
         if self.button(c, 2, shop, "Workshop", false) {
             self.go(Screen::Shelf);
@@ -988,20 +1264,30 @@ impl App {
         let (who, text) = lines[line.min(lines.len() - 1)];
         let s = c.safe;
         let k = ease(self.screen_k);
-        // On a phone held sideways the words stand beside the object, not over it.
-        let beside = s.w > s.h * 1.3 && s.h < 520.0;
+        if !self.stop.ready() {
+            // A tap brings the customer to the window at once.
+            if self.icon(c, 10, vec2(s.x + s.w - 34.0, s.y + 38.0), Icon::Skip) {
+                self.to_note();
+            } else if c.press(11, rect(0.0, 0.0, c.size.x, c.size.y)).0 {
+                self.stop.hurry();
+                self.screen_k = 0.0;
+            }
+            return;
+        }
+        // On a phone held sideways the words stand beside the window, not over it.
+        let beside = beside(c);
         let w = if beside { (s.w * 0.5 - 122.0).clamp(250.0, 420.0) } else { (s.w - 24.0).min(620.0) };
         let left = if beside { s.x + 12.0 } else { s.x + (s.w - w) * 0.5 };
         if line == 0 && !outro {
             c.alpha = k;
-            let head = self.lang.with("Chapter {}", &(ch + 1).to_string());
+            let head = format!("{} · {}", self.lang.with("Chapter {}", &(ch + 1).to_string()), self.lang.t(chapter.place));
             let title = self.lang.t(chapter.title);
             // Beside the skip button, or below it when the title needs the whole width.
             let (narrow, full) = (s.w - 190.0, s.w - 76.0);
             let below = !beside && c.width(Face::Heading, 24.0, title) > narrow;
             let size = c.fit(Face::Heading, 32.0, if beside { w - 52.0 } else if below { full } else { narrow }, title);
-            let card = c.width(Face::Heading, size, title).max(110.0) + 52.0;
-            let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, s.y + if below { 72.0 } else { 18.0 }, card, 78.0);
+            let card = c.width(Face::Heading, size, title).max(c.width(Face::Body, 13.0, &head)) + 52.0;
+            let r = rect(if beside { left } else { s.x + (s.w - card) * 0.5 }, s.y + if beside { 8.0 } else if below { 72.0 } else { 18.0 }, card, 78.0);
             c.shadow(r, 20.0, 12.0, 0.2);
             c.rrect(r, 20.0, c.look.paper, 1.0);
             c.text(Face::Body, 13.0, r.center().x, r.y + 25.0, 0.5, &head, c.look.soft, 1.0);
@@ -1009,20 +1295,23 @@ impl App {
         }
         c.alpha = 1.0;
         let text = self.lang.t(text);
-        let side = 92.0;
+        // Beside the window there is only room for a small portrait above the words.
+        let side = if beside { -6.0 } else { 92.0 };
+        let top = if beside { 18.0 } else { 0.0 };
         let body = c.wrap(Face::Body, 17.0, w - side - 34.0, text).len() as f32 * 17.0 * 1.36;
-        let h = (body + 74.0).max(132.0);
-        let rise = if line == 0 { (1.0 - k) * 60.0 } else { 0.0 };
+        let h = (body + 74.0 + top).max(132.0);
+        let rise = if line == 0 { (1.0 - spring(self.screen_k)) * 90.0 } else { 0.0 };
         let r = rect(left, s.y + s.h - h - 14.0 + rise, w, h);
         c.shadow(r, 26.0, 16.0, 0.28);
         c.rrect(r, 26.0, c.look.paper, 1.0);
         let pop = if line == 0 { 1.0 } else { 1.0 + 0.05 * (1.0 - k) };
-        faces::draw(c, who, vec2(r.x + 14.0 + side * 0.5, r.y + r.h * 0.5), side * 0.5 * pop, self.settings.woman, self.time);
+        let (face, radius) = if beside { (vec2(r.x + 38.0, r.y + 32.0), 21.0) } else { (vec2(r.x + 14.0 + side * 0.5, r.y + r.h * 0.5), side * 0.5) };
+        faces::draw(c, who, face, radius * pop, self.settings.woman, self.time);
         let name = self.lang.t(who.name());
-        let size = c.fit(Face::Bold, 14.0, w - side - 38.0, name);
-        c.text(Face::Bold, size, r.x + side + 26.0, r.y + 30.0, 0.0, name, self.accent(), 1.0);
+        let size = c.fit(Face::Bold, 14.0, w - 130.0, name);
+        c.text(Face::Bold, size, if beside { r.x + 70.0 } else { r.x + side + 26.0 }, r.y + 30.0 + top * 0.4, 0.0, name, self.accent(), 1.0);
         c.alpha = 0.25 + 0.75 * k;
-        c.paragraph(Face::Body, 17.0, rect(r.x + side + 26.0, r.y + 36.0, w - side - 34.0, 0.0), 0.0, text, c.look.ink, 1.0);
+        c.paragraph(Face::Body, 17.0, rect(r.x + side + 26.0, r.y + 36.0 + top, w - side - 34.0, 0.0), 0.0, text, c.look.ink, 1.0);
         c.alpha = 1.0;
         for i in 0..lines.len() {
             c.circle(vec2(r.x + r.w - 20.0 - (lines.len() - 1 - i) as f32 * 11.0, r.y + r.h - 16.0), if i == line { 3.6 } else { 2.6 }, if i == line { self.accent() } else { c.look.line }, 1.0);
@@ -1039,13 +1328,171 @@ impl App {
                 self.speak(ch, outro, line + 1);
             } else if outro {
                 self.hush();
+                self.stop.take();
                 self.sheet = Some(Sheet::Win);
             } else {
-                self.hush();
-                self.bench.locked = false;
-                self.go(Screen::Work);
+                self.to_note();
             }
         }
+    }
+
+    /// The thing goes to the shelf.
+    fn to_note(&mut self) {
+        self.hush();
+        self.unsaid = false;
+        self.stop.hurry();
+        self.stop.take();
+        self.go(Screen::Note);
+    }
+
+    fn note(&mut self, c: &mut Canvas) {
+        let since = self.since - 0.55;
+        if since > 0.0 && self.task_card(c, "To work", since) {
+            self.pass(Next::Go(Screen::Work));
+        }
+    }
+
+    /// The note with its button. Returns whether that was pressed.
+    fn task_card(&mut self, c: &mut Canvas, label: &str, since: f32) -> bool {
+        let s = c.safe;
+        let over = self.screen == Screen::Work;
+        let beside = beside(c) && !over;
+        let w = if beside { (s.w * 0.5 - 90.0).clamp(260.0, 420.0) } else { (s.w - 28.0).min(440.0) };
+        let mut all = note::tasks(&self.bench.repair, &self.faults, &self.lang);
+        all.extend(["Paint it afresh", "Put on our guarantee sticker"].map(|verb| note::Task { verb, parts: String::new(), done: false }));
+        let h = note::height(c, w, &all, &self.lang) + 72.0;
+        let fit = ((s.h - 30.0) / h).min(1.0);
+        let y = if over || beside { s.y + (s.h - h) * 0.5 } else { s.y + s.h - h * (1.0 + fit) * 0.5 - 14.0 };
+        let r = rect(if beside { s.x + 14.0 } else { s.x + (s.w - w) * 0.5 }, y + if over { 0.0 } else { (1.0 - spring(since / 0.45)) * h * 1.1 }, w, h);
+        let (old, pointer) = (c.zoom, c.pointer.pos);
+        c.scale(fit, r.center());
+        c.pointer.pos = (pointer - r.center() - c.shift) / fit + r.center() + c.shift;
+        let title = self.lang.t(self.bench.repair.level.name).to_string();
+        let accent = self.accent();
+        note::draw(c, r, &title, &all, &self.lang, accent, since);
+        let tap = self.button(c, 97, rect(r.x + 20.0, r.y + r.h - 66.0, w - 40.0, 50.0), label, true);
+        (c.zoom, c.pointer.pos) = (old, pointer);
+        tap && self.curtain.is_none()
+    }
+
+    /// Two heroes in front of the van: a tap chooses one.
+    fn choice(&mut self, c: &mut Canvas) {
+        let s = c.safe;
+        let wide = s.w > s.h * 1.3;
+        c.alpha = ease(self.screen_k);
+        let text = self.lang.t("Who is travelling?").to_string();
+        let size = c.fit(Face::Heading, 34.0, s.w - 48.0, &text);
+        let y = s.y + if wide { 46.0 } else { 74.0 } - (1.0 - spring(self.since / 0.5)) * 40.0;
+        c.text(Face::Heading, size, c.size.x * 0.5, y + 2.5, 0.5, &text, INK, 0.35);
+        c.text(Face::Heading, size, c.size.x * 0.5, y, 0.5, &text, PAPER, 1.0);
+        let go = |i: f32| (1.0 - spring((self.since - 0.1 - i * 0.07) / 0.45)) * 150.0;
+        let w = (s.w - 40.0).min(380.0);
+        let base = s.y + s.h - 74.0;
+        let main = rect(s.x + (s.w - w) * 0.5, base + go(1.0), w, 54.0);
+        let pill = rect(main.x, base - 66.0 + go(0.0), w, 52.0);
+        // The mark slides from one name to the other.
+        c.shadow(pill, 26.0, 9.0, 0.22);
+        c.rrect(pill, 26.0, c.look.paper, 1.0);
+        let half = pill.w * 0.5;
+        let accent = self.accent();
+        c.rrect(rect(pill.x + 5.0 + self.hero.0 * half, pill.y + 5.0, half - 10.0, 42.0), 21.0, accent, 1.0);
+        let mut chosen = None;
+        for (i, name) in ["She", "He"].into_iter().enumerate() {
+            let on = if i == 0 { 1.0 - self.hero.0 } else { self.hero.0 };
+            let m = vec2(pill.x + half * (i as f32 + 0.5), pill.center().y);
+            c.text(Face::Bold, 17.0, m.x, m.y + 6.0, 0.5, self.lang.t(name), if on > 0.5 { 0xFFFFFF } else { c.look.ink }, 1.0);
+            let side = c.press(24 + i as u32, rect(pill.x + half * i as f32, pill.y, half, pill.h)).0;
+            // The figures can be touched as well.
+            let figure = c.press(26 + i as u32, rect(c.size.x * 0.5 * i as f32, s.y + 90.0, c.size.x * 0.5, (pill.y - s.y - 100.0).max(1.0))).0;
+            if side || figure {
+                chosen = Some(i == 0);
+            }
+        }
+        if let Some(woman) = chosen.filter(|w| *w != self.settings.woman) {
+            self.settings.woman = woman;
+            self.save = true;
+            self.cues.push(Cue::Pick);
+        }
+        if self.button(c, 28, main, "Off we go", true) && self.curtain.is_none() {
+            self.pass(Next::Go(Screen::Road(Ride::Film)));
+        }
+        c.alpha = 1.0;
+    }
+
+    /// The words of the film, or the name of the next place.
+    fn road(&mut self, c: &mut Canvas, ride: Ride) {
+        let s = c.safe;
+        let t = self.ride;
+        if let Ride::Trip(_, to) = ride {
+            let k = spring((t - 0.35) / 0.5);
+            let place = self.lang.t(CHAPTERS[to].place);
+            let size = c.fit(Face::Heading, 34.0, s.w - 96.0, place);
+            let next = self.lang.t("Next stop");
+            let w = c.width(Face::Heading, size, place).max(c.width(Face::Body, 14.0, next)) + 60.0;
+            let r = rect(s.x + (s.w - w) * 0.5, s.y + s.h * 0.1 - (1.0 - k) * 190.0, w, 90.0);
+            // A road sign on two posts would hide the van, so it hangs from above.
+            for x in [r.x + 26.0, r.x + r.w - 26.0] {
+                c.line(vec2(x, -10.0), vec2(x, r.y + 6.0), 4.0, INK, 0.5);
+            }
+            c.shadow(r, 16.0, 12.0, 0.25);
+            c.rrect(r, 16.0, 0x3F9490, 1.0);
+            c.rrect(rect(r.x + 4.0, r.y + 4.0, r.w - 8.0, r.h - 8.0), 13.0, PAPER, 1.0);
+            c.rrect(rect(r.x + 7.0, r.y + 7.0, r.w - 14.0, r.h - 14.0), 11.0, 0x3F9490, 1.0);
+            c.text(Face::Body, 14.0, r.center().x, r.y + 31.0, 0.5, next, PAPER, 0.85);
+            c.text(Face::Heading, size, r.center().x, r.y + 65.0, 0.5, place, PAPER, 1.0);
+        } else {
+            let i = road::LINES.iter().rposition(|l| t >= l.0).unwrap_or(0);
+            let end = road::LINES.get(i + 1).map_or(f32::MAX, |l| l.0);
+            let since = t - road::LINES[i].0;
+            let last = i + 1 == road::LINES.len();
+            let shown = (since / 0.35).min((end - t) / 0.25).clamp(0.0, 1.0);
+            let w = (s.w - 36.0).min(460.0);
+            let words: Vec<String> = c.wrap(Face::Bold, 18.0, w - 44.0, self.lang.t(road::LINES[i].1));
+            let h = words.len() as f32 * 25.0 + 36.0;
+            // Room for the button below the last line.
+            let up = if last { 72.0 * spring((since - 1.6) / 0.45) } else { 0.0 };
+            let r = rect(s.x + (s.w - w) * 0.5, s.y + s.h - h - 20.0 - up + (1.0 - ease(shown)) * 16.0, w, h);
+            c.alpha = shown;
+            c.shadow(r, 24.0, 14.0, 0.26);
+            c.rrect(r, 24.0, c.look.paper, 1.0);
+            let mut n = 0;
+            for (row, line) in words.iter().enumerate() {
+                // Word after word, as somebody would say it.
+                let mut x = r.center().x - c.width(Face::Bold, 18.0, line) * 0.5;
+                for word in line.split(' ') {
+                    let k = ((since - 0.15 - n as f32 * 0.07) / 0.25).clamp(0.0, 1.0);
+                    c.text(Face::Bold, 18.0, x, r.y + 38.0 + row as f32 * 25.0 + (1.0 - ease(k)) * 7.0, 0.0, word, c.look.ink, k);
+                    x += c.width(Face::Bold, 18.0, word) + c.width(Face::Bold, 18.0, " ");
+                    n += 1;
+                }
+            }
+            c.alpha = 1.0;
+            if last && since > 1.6 {
+                let y = s.y + s.h - 74.0 + (1.0 - spring((since - 1.6) / 0.45)) * 90.0;
+                if self.button(c, 29, rect(r.x, y, w, 54.0), "Begin", true) {
+                    self.arrive();
+                }
+            }
+            if self.icon(c, 10, vec2(s.x + s.w - 34.0, s.y + 38.0), Icon::Skip) {
+                self.arrive();
+            } else if c.press(11, rect(0.0, 0.0, c.size.x, c.size.y)).0 && !last && since > 0.5 {
+                self.ride = end;
+            }
+            return;
+        }
+        if c.press(11, rect(0.0, 0.0, c.size.x, c.size.y)).0 {
+            self.arrive();
+        }
+    }
+
+    /// The name of the object at the top of the bench. It opens the note.
+    fn name_card(&self, c: &Canvas) -> Rect {
+        let s = c.safe;
+        let mid = (s.x + 70.0 + s.x + s.w - 120.0) * 0.5;
+        let name = self.lang.t(self.bench.repair.level.name);
+        let size = c.fit(Face::Heading, 18.0, (s.w - 222.0).min(260.0), name);
+        let wide = c.width(Face::Heading, size, name).max(104.0) + 28.0;
+        rect(mid - wide * 0.5, s.y + 13.0, wide, 46.0)
     }
 
     fn work(&mut self, c: &mut Canvas) {
@@ -1064,17 +1511,24 @@ impl App {
             }
         }
         let name = self.lang.t(self.bench.repair.level.name);
-        let mid = (s.x + 70.0 + s.x + s.w - 120.0) * 0.5;
-        let room = (s.w - 222.0).min(260.0);
-        let size = c.fit(Face::Heading, 18.0, room, name);
-        let wide = c.width(Face::Heading, size, name).max(104.0) + 28.0;
-        let card = rect(mid - wide * 0.5, s.y + 13.0, wide, 46.0);
+        let size = c.fit(Face::Heading, 18.0, (s.w - 222.0).min(260.0), name);
+        let card = self.name_card(c);
+        let mid = card.center().x;
+        let (tap, held) = c.press(23, card);
+        if tap && self.sheet.is_none() && self.bench.alive.is_none() {
+            self.cues.push(Cue::Pick);
+            self.sheet = Some(Sheet::Note);
+        }
+        let old = c.zoom;
+        let press = c.feel(23, held);
+        c.scale(1.0 - 0.06 * press, card.center());
         c.shadow(card, 23.0, 8.0, 0.2);
         c.rrect(card, 23.0, c.look.paper, 1.0);
         c.text(Face::Heading, size, mid, s.y + 35.0, 0.5, name, c.look.ink, 1.0);
         let bar = rect(mid - 46.0, s.y + 45.0, 92.0, 5.0);
         c.rrect(bar, 2.5, c.look.ink, 0.16);
         c.rrect(rect(bar.x, bar.y, (bar.w * self.bench.repair.progress()).max(5.0), 5.0), 2.5, self.accent(), 1.0);
+        c.zoom = old;
 
         if let (Some(t), true) = (self.tool.0, self.tool.1 > 0.0) {
             self.tool_sign(c, t, s.y + 74.0, self.tool.1);
@@ -1183,7 +1637,7 @@ impl App {
         c.alpha = k;
         let name = self.lang.t(self.bench.repair.level.name);
         let size = c.fit(Face::Heading, 30.0, s.w - 90.0, name);
-        let line = self.lang.t("Works like new!");
+        let line = self.lang.t(match self.stage { Stage::Paint => "A coat of paint, and nobody sees the repair", Stage::Seal => "Our sticker is our guarantee", Stage::Admire => "Works like new!" });
         let w = c.width(Face::Heading, size, name).max(c.width(Face::Bold, 14.0, line)) + 56.0;
         let beside = s.w > s.h * 1.3;
         let r = rect(if beside { s.x + 18.0 } else { s.x + (s.w - w) * 0.5 }, s.y + 18.0 - (1.0 - k) * 24.0, w, 80.0);
@@ -1191,6 +1645,11 @@ impl App {
         c.rrect(r, 22.0, c.look.paper, 1.0);
         c.text(Face::Heading, size, r.center().x, r.y + 38.0, 0.5, name, c.look.ink, 1.0);
         c.text(Face::Bold, 14.0, r.center().x, r.y + 62.0, 0.5, line, self.accent(), 1.0);
+        match self.stage {
+            Stage::Paint => return self.painting(c, r),
+            Stage::Seal => return self.sealing(c),
+            Stage::Admire => {}
+        }
         let done = done_button(c);
         if self.icon(c, 31, vec2(done.x + done.w + 35.0, done.center().y), Icon::Brush) {
             self.palette.open = !self.palette.open;
@@ -1229,6 +1688,103 @@ impl App {
         }
         if self.button(c, 30, done, "Done", true) {
             self.admired();
+        }
+    }
+
+    /// A line of help above the buttons.
+    fn tip(&self, c: &mut Canvas, text: &str, x: f32, bottom: f32) {
+        let s = c.safe;
+        let beside = s.w > s.h * 1.3;
+        let lines = c.wrap(Face::Bold, 13.5, if beside { wide_button(c).w - 24.0 } else { s.w - 60.0 }, self.lang.t(text));
+        let w = lines.iter().map(|l| c.width(Face::Bold, 13.5, l)).fold(0.0, f32::max) + 28.0;
+        let h = lines.len() as f32 * 18.0 + 12.0;
+        let t = rect(x - w * 0.5, bottom - h, w, h);
+        c.rrect(t, 15.0, 0x3A2F3C, 0.6);
+        for (i, l) in lines.iter().enumerate() {
+            c.text(Face::Bold, 13.5, x, t.y + 19.5 + i as f32 * 18.0, 0.5, l, PAPER, 1.0);
+        }
+    }
+
+    /// Pots of paint, and how much is done below the name on `card`.
+    fn painting(&mut self, c: &mut Canvas, card: Rect) {
+        let Some(share) = self.bench.coat.as_ref().map(crate::coat::Coat::share) else { return };
+        let done = wide_button(c);
+        let accent = self.accent();
+        let bar = rect(card.x + 28.0, card.y + card.h - 11.0, card.w - 56.0, 5.0);
+        c.rrect(bar, 2.5, c.look.line, 1.0);
+        c.rrect(Rect { w: (bar.w * share).max(5.0), ..bar }, 2.5, accent, 1.0);
+        let id = self.bench.repair.level.id;
+        let plain = levels::ALL[levels::index(id).unwrap_or(0)]();
+        let mut look = self.keep.looks.get(id).copied().unwrap_or_default();
+        let area = paint::pots_area(c, done);
+        self.tip(c, "Choose a colour and lead the brush over it", area.center().x, area.y - 10.0);
+        if share < 1.0 && paint::pots(c, done, accent, paint::original(&plain), &mut look.paint) {
+            self.keep.looks.insert(id.to_string(), look);
+            self.save = true;
+            self.cues.push(Cue::Spot(3));
+            self.stale.push(levels::index(id).unwrap_or(0));
+            if let Some(coat) = &mut self.bench.coat {
+                coat.recolour(&plain, look.paint);
+            }
+        }
+        if self.button(c, 32, done, "Paint the rest for me", share > 0.5) {
+            if let Some(coat) = &mut self.bench.coat {
+                coat.finish();
+            }
+        }
+        // The simple meshes get the new colour before they are seen again.
+        if share >= 1.0 && self.bench.repair.level.parts.iter().zip(&self.level(levels::index(id).unwrap_or(0)).parts).any(|(a, b)| a.shape.iter().zip(&b.shape).any(|(a, b)| a.color != b.color)) {
+            let mut level = plain;
+            paint::apply(&mut level, &crate::keep::Look { sticker: None, ..look });
+            self.bench.recolour(level);
+        }
+    }
+
+    /// The sticker of the workshop goes onto the object, by hand or with the button.
+    fn sealing(&mut self, c: &mut Canvas) {
+        let done = wide_button(c);
+        let home = App::seal_home(c);
+        let Some((target, radius)) = self.seal_target(c) else {
+            self.stage = Stage::Admire;
+            return;
+        };
+        let here = c.pointer.pos;
+        if c.pointer.pressed && here.distance(home) < 58.0 && self.seal.fly.is_none() && self.since > 0.3 {
+            self.seal.held = Some(here);
+            self.cues.push(Cue::Pick);
+        }
+        if let Some(at) = &mut self.seal.held {
+            if c.pointer.down {
+                *at = here;
+            } else {
+                // It finds its place from wherever it is let go.
+                self.seal.fly = Some((*at, 0.0));
+                self.seal.held = None;
+            }
+        }
+        if self.seal.fly.is_none() {
+            // A ring shows where it goes.
+            let k = 0.5 + 0.5 * (self.time * 4.0).sin();
+            for i in 0..12 {
+                let a = i as f32 / 12.0 * std::f32::consts::TAU + self.time * 0.5;
+                c.arc(target, radius + 3.0 + 2.0 * k, a, a + 0.3, 3.0, PAPER, 0.75 + 0.25 * k);
+            }
+            self.tip(c, "If it ever breaks again, we mend it for free", home.x, home.y - 62.0);
+        }
+        let big = 42.0;
+        let (at, size) = match (self.seal.held, self.seal.fly) {
+            (Some(p), _) => (p - vec2(0.0, 26.0), big * 1.08),
+            (_, Some((from, t))) => {
+                let k = ease(t / 0.42);
+                // Pressed on at the end.
+                let press = 1.0 - 0.14 * ((t - 0.38) / 0.12).clamp(0.0, 1.0);
+                (from.lerp(target, k) - vec2(0.0, 70.0 * k * (1.0 - k)), (big + (radius - big) * k) * press)
+            }
+            _ => (home + vec2(0.0, (self.time * 2.2).sin() * 2.0), big * spring(self.since / 0.45).max(0.01)),
+        };
+        paint::STICKERS[paint::GUARANTEE].draw(c, at, size);
+        if self.button(c, 33, done, "Put on the sticker", true) && self.seal.fly.is_none() {
+            self.seal.fly = Some((home, 0.0));
         }
     }
 
@@ -1299,7 +1855,9 @@ impl App {
         let ids: Vec<&str> = levels::ALL.iter().map(|l| l().id).collect();
         for (place, i) in season::order(&ids, self.season).into_iter().enumerate() {
             let (col, row) = ((place as f32 % columns), (place as f32 / columns).floor());
-            let r = rect(left + col * (w + gap), top + row * (h + gap) + y0, w, h);
+            // Row by row, only when the shelf opens.
+            let come = spring((self.since - 0.03 - (row + col * 0.5) * 0.06) / 0.4);
+            let r = rect(left + col * (w + gap), top + row * (h + gap) + y0 + (1.0 - come) * 46.0, w, h);
             if r.y > c.size.y || r.y + r.h < 0.0 {
                 continue;
             }
@@ -1307,9 +1865,8 @@ impl App {
             let eye = vec2(r.x + w - 30.0, r.y + 30.0);
             let look = done && c.press(200 + i as u32, rect(eye.x - 24.0, eye.y - 24.0, 48.0, 48.0)).0;
             let (tap, held) = c.press(100 + i as u32, r);
-            if held {
-                c.zoom = (0.97, r.center());
-            }
+            let press = c.feel(100 + i as u32, held);
+            c.scale(1.0 - 0.04 * press, r.center());
             let level = levels::ALL[i]();
             c.shadow(r, 22.0, 8.0, 0.14);
             c.rrect(r, 22.0, c.look.paper, 1.0);
@@ -1374,8 +1931,14 @@ impl App {
         self.closing = sheet;
         c.alpha = k;
         c.rrect(rect(-4.0, -4.0, c.size.x + 8.0, c.size.y + 8.0), 0.0, 0x2B1D2E, if sheet == Sheet::Win { 0.18 } else { 0.45 });
-        c.shift = vec2(0.0, (1.0 - k) * 40.0);
+        // In with a little spring, out without.
+        c.shift = vec2(0.0, (1.0 - if self.sheet.is_some() { spring(self.sheet_k) } else { k }) * 60.0);
         match sheet {
+            Sheet::Note => {
+                if self.task_card(c, "Carry on", if self.sheet.is_some() { self.sheet_k } else { 9.0 }) && self.sheet.is_some() {
+                    self.sheet = None;
+                }
+            }
             Sheet::Win => self.win(c),
             Sheet::Pause => self.pause(c),
         }
@@ -1392,7 +1955,7 @@ impl App {
         let story = matches!(self.mode, Mode::Story(_));
         let beside = s.w > s.h * 1.3 && s.h < 520.0;
         let w = if beside { (s.w * 0.5 - 122.0).clamp(250.0, 420.0) } else { (s.w - 32.0).min(400.0) };
-        let h = 230.0;
+        let h = 286.0;
         let r = rect(if beside { s.x + 14.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - h - 18.0, w, h);
         c.shadow(r, 28.0, 18.0, 0.3);
         c.rrect(r, 28.0, c.look.paper, 1.0);
@@ -1404,6 +1967,10 @@ impl App {
         let main = rect(r.x + 20.0, r.y + 100.0, w - 40.0, 50.0);
         let second = rect(r.x + 20.0, r.y + 160.0, w - 40.0, 50.0);
         let closing = self.sheet.is_none();
+        if self.button(c, 52, rect(r.x + 20.0, r.y + 216.0, w - 40.0, 50.0), "Tools for coins", false) && !closing {
+            self.sheet = None;
+            self.pass(Next::Go(Screen::Room));
+        }
         let first = match self.mode {
             Mode::Story(_) if over => "Workshop",
             Mode::Story(_) => "Next chapter",
@@ -1411,7 +1978,7 @@ impl App {
         };
         if self.button(c, 50, main, first, true) && !closing {
             match self.mode {
-                Mode::Story(i) if !over => self.start_story(i + 1),
+                Mode::Story(i) if !over => self.travel(i + 1),
                 Mode::Story(_) => self.go(Screen::Shelf),
                 _ => self.go(Screen::Shelf),
             }
@@ -1456,7 +2023,7 @@ impl App {
         if playing {
             if self.button(c, 61, rect(x, y, half, 46.0), "Start over", false) {
                 self.sheet = None;
-                self.curtain = Some((0.0, Some((self.mode, Start::Again))));
+                self.pass(Next::Open(self.mode, Start::Again));
             }
             y += 56.0;
             if self.button(c, 62, rect(x, y, half, 46.0), "To the title screen", false) {
@@ -1567,9 +2134,12 @@ impl App {
 
     fn chip(&mut self, c: &mut Canvas, id: u32, r: Rect, label: &str) -> bool {
         let (tap, held) = c.press(id, r);
+        let press = c.feel(id, held);
+        let old = c.scale(1.0 - 0.05 * press, r.center());
         c.rrect(r, r.h * 0.5, if held { c.look.held } else { c.look.line }, 1.0);
         let size = c.fit(Face::Bold, 13.5, r.w - 16.0, label);
         c.text(Face::Bold, size, r.center().x, r.center().y + size * 0.35, 0.5, label, c.look.ink, 1.0);
+        c.zoom = old;
         if tap {
             self.cues.push(Cue::Tap);
         }
@@ -1669,6 +2239,36 @@ impl App {
         self.go(Screen::Finds);
     }
 
+    /// The next line of a conversation.
+    pub fn next_line(&mut self) {
+        if let Screen::Talk { outro, line } = self.screen {
+            self.screen = Screen::Talk { outro, line: line + 1 };
+        }
+    }
+
+    /// Chooses a pot of paint.
+    pub fn choose_paint(&mut self, color: u32) {
+        let id = self.bench.repair.level.id;
+        self.keep.looks.entry(id.to_string()).or_default().paint = Some(color);
+        if let Some(c) = &mut self.bench.coat {
+            c.recolour(&levels::ALL[levels::index(id).unwrap_or(0)](), Some(color));
+        }
+    }
+
+    /// Paints everything that is left.
+    pub fn paint_all(&mut self) {
+        if let Some(c) = &mut self.bench.coat {
+            c.finish();
+        }
+    }
+
+    /// Puts the sticker on.
+    pub fn seal(&mut self) {
+        if self.stage == Stage::Seal {
+            self.seal.fly = Some((App::seal_home(&self.canvas), 0.0));
+        }
+    }
+
     /// Opens the colours beside the finished object.
     pub fn open_palette(&mut self) {
         self.palette.open = true;
@@ -1679,12 +2279,12 @@ impl App {
         self.found.is_some()
     }
 
-    pub fn open_room(&mut self, shop: bool, table: bool, scroll: f32) {
+    pub fn open_room(&mut self, shop: bool, page: usize, scroll: f32) {
         self.go(Screen::Room);
         self.scroll = (scroll, 0.0);
         self.room.enter(&self.keep);
         self.room.shop = shop;
-        self.room.table_page = table;
+        self.room.page = page;
     }
 
     /// Ends a free repair of the object on the bench.
@@ -1694,12 +2294,37 @@ impl App {
         self.admired();
     }
 
+    /// The customer comes back for the mended object of a chapter.
+    pub fn end_chapter(&mut self) {
+        self.finished();
+        self.admired();
+    }
+
     pub fn open_menu(&mut self) {
         self.sheet = Some(Sheet::Pause);
     }
 
+    /// The film or a trip at a moment, or the choice before it.
+    pub fn open_road(&mut self, ride: Ride, t: f32) {
+        if let Ride::Choice(k) = ride {
+            self.settings.woman = k < 0.5;
+            self.hero = (k, 0.0);
+            self.go(Screen::Hero);
+        } else {
+            self.go(Screen::Road(ride));
+        }
+        self.ride = t;
+        self.after = Next::Title;
+    }
+
+    /// The note, in the van or on top of the work.
+    pub fn open_note(&mut self) {
+        if self.screen == Screen::Work { self.sheet = Some(Sheet::Note) } else { self.to_note() }
+    }
+
     /// Goes straight to the bench, without the conversation.
     pub fn skip_talk(&mut self) {
+        self.hush();
         self.bench.locked = false;
         self.go(Screen::Work);
     }
@@ -1734,8 +2359,25 @@ fn done_button(c: &Canvas) -> Rect {
     rect(if beside { s.x + s.w - w - 24.0 } else { s.x + (s.w - w) * 0.5 }, s.y + s.h - 74.0, w - 58.0, 54.0)
 }
 
+/// The button without a brush beside it.
+fn wide_button(c: &Canvas) -> Rect {
+    let done = done_button(c);
+    Rect { w: done.w + 58.0, ..done }
+}
+
 pub(crate) fn ease(k: f32) -> f32 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
+}
+
+/// Goes a little too far, then back.
+pub(crate) fn spring(k: f32) -> f32 {
+    let k = k.clamp(0.0, 1.0) - 1.0;
+    1.0 + 2.4 * k * k * k + 1.4 * k * k
+}
+
+/// On a phone held sideways the cards stand on the left.
+fn beside(c: &Canvas) -> bool {
+    c.safe.w > c.safe.h * 1.3 && c.safe.h < 520.0
 }
 
 /// A round shutter closes and opens again between two screens.
@@ -1872,11 +2514,11 @@ pub const TEXTS: &[&str] = &[
     "Hold the screw to tighten it", "Everything is in place. Tap it to try it out!", "Mended:", "Surprise me", "The end, for now", "Good as new!",
     TITLE, "Next chapter", "Repair something else", "To the title screen", "Again, with other faults", "Tea break", "Settings", "Carry on", "Done", "Start over",
     "Mood", "Music", "Music volume", "Sound volume", "Vibration: on", "Vibration: off", "Dark theme: on", "Dark theme: off", "New version", "Installing the new version",
-    "The update did not work, next time then", "Check for updates", "Looking for a new version", "You have the latest version, {}", "Could not check, try again later",
+    "The update did not work, next time then", "Check for updates", "Looking for a new version", "You have the latest version, {}", "Could not check, try again later", "To work", "Tools for coins",
 ];
 
 /// People who have a portrait.
-pub const PEOPLE: &[Who] = &[Who::You, Who::Otto, Who::Varga, Who::Mira, Who::Leon, Who::Sam];
+pub const PEOPLE: &[Who] = &[Who::You, Who::Otto, Who::Varga, Who::Mira, Who::Leon, Who::Sam, Who::Nadia, Who::Arun, Who::Tashi, Who::Hana, Who::Stepan, Who::Rosa];
 
 #[cfg(test)]
 mod tests {
@@ -1905,6 +2547,80 @@ mod tests {
         assert!((10..=15).contains(&second), "{second}");
         let save = app.saved();
         assert_eq!(App::new("en", &save, 1).keep, app.keep);
+    }
+
+    fn run(app: &mut App, seconds: f32) {
+        (0..(seconds * 60.0) as usize).for_each(|_| { app.frame(1.0 / 60.0); });
+    }
+
+    #[test]
+    fn the_first_start_tells_how_it_began() {
+        let mut app = App::new("en", "", 1);
+        app.enter();
+        run(&mut app, 2.0);
+        assert_eq!(app.screen, Screen::Hero);
+        app.pass(Next::Go(Screen::Road(Ride::Film)));
+        run(&mut app, road::FILM_END + 2.0);
+        assert_eq!(app.screen, Screen::Road(Ride::Film), "it waits for the player");
+        app.arrive();
+        run(&mut app, 2.0);
+        assert!(app.mode == Mode::Story(0) && app.screen == Screen::Talk { outro: false, line: 0 });
+        // Only once.
+        let mut app = App::new("en", &app.saved(), 1);
+        app.enter();
+        run(&mut app, 2.0);
+        assert_eq!(app.screen, Screen::Title);
+        // Who has played already lands on the title after the film.
+        let mut app = App::new("en", "mended=clock\nchapter=2", 1);
+        app.enter();
+        run(&mut app, 2.0);
+        assert!(app.screen == Screen::Hero && app.after == Next::Title);
+    }
+
+    #[test]
+    fn the_van_drives_to_the_next_chapter_by_itself() {
+        let mut app = App::new("en", "road=1\nchapter=3", 1);
+        app.travel(3);
+        run(&mut app, 2.0);
+        assert_eq!(app.screen, Screen::Road(Ride::Trip(2, 3)));
+        run(&mut app, road::TRIP_END + 2.0);
+        assert!(app.mode == Mode::Story(3) && app.screen == Screen::Talk { outro: false, line: 0 });
+    }
+
+    #[test]
+    fn a_mended_thing_is_painted_and_gets_the_guarantee() {
+        let mut app = App::new("en", "", 1);
+        app.start_level_with_story_faults(1);
+        app.skip_talk();
+        while app.auto_step() {}
+        app.bench.alive = Some(0.0);
+        run(&mut app, 3.0);
+        assert!(app.stage == Stage::Paint && app.bench.coat.is_some());
+        app.choose_paint(0x3F9490);
+        app.paint_all();
+        run(&mut app, 1.5);
+        assert!(app.stage == Stage::Seal && app.bench.coat.is_none() && app.seal.place.is_some());
+        app.seal();
+        run(&mut app, 1.0);
+        assert_eq!(app.stage, Stage::Admire);
+        let look = app.keep.looks[app.bench.repair.level.id];
+        assert_eq!((look.paint, look.sticker), (Some(0x3F9490), Some(paint::GUARANTEE)));
+        // Leaving in the middle of the work does no harm.
+        app.finished();
+        app.admired();
+        run(&mut app, 2.0);
+        assert!(app.bench.coat.is_none());
+    }
+
+    #[test]
+    fn better_tools_are_faster() {
+        let time = |save: &str| {
+            let help = rack::Help::of(&App::new("en", save, 1).keep);
+            help.speed(Fault::Joint)
+        };
+        assert_eq!(time(""), 1.0);
+        assert!(time("own=pro-iron\nused=pro-iron") > 1.5);
+        assert_eq!(time("own=pro-iron"), 1.0, "it was put away");
     }
 
     #[test]

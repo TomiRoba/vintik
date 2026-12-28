@@ -273,7 +273,7 @@ fn only_a_player_who_asked_hears_about_updates() {
 
 #[test]
 fn the_logo_gives_way_to_the_title() {
-    let mut app = App::new("ru", "dark=1", 1);
+    let mut app = App::new("ru", "dark=1\nroad=1", 1);
     app.play_intro();
     app.resize(1080, 2340, 2.75, [0.0; 4]);
     (0..60).for_each(|_| { app.frame(DT); });

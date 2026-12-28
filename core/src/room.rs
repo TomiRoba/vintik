@@ -9,7 +9,7 @@ use crate::kit::*;
 use crate::lang::Lang;
 use crate::levels;
 use crate::mesh::{Mesh, Vertex};
-use crate::model::{Alive, Voice, WHOLE};
+use crate::model::{Alive, Tool, Voice, WHOLE};
 use crate::paint;
 use crate::season::{chance, Time};
 use crate::theme::{blend, THEMES};
@@ -21,6 +21,7 @@ use std::f32::consts::{PI, TAU};
 pub const TEXTS: &[&str] = &[
     "My room", "Cosy things", "For the room", "For the table", "In use", "Put away", "Coins for the repair: {}", "Mend something, and it will stand here",
     "Floor lamp", "Soft rug", "Rubber plant", "Painting", "Garland", "Curtains", "Armchair", "Teapot", "Stool", "Dotted mug", "Striped mug", "Sea tools", "Berry tools",
+    "For work", "Fast screwdriver", "Glue gun", "Soft cloth", "Oil pump", "Hot iron", "Winding crank", "Spray gun",
 ];
 
 // --- coins and things -----------------------------------------------------
@@ -33,7 +34,7 @@ pub struct Ware {
     pub id: &'static str,
     pub name: &'static str,
     pub price: u32,
-    /// Of the things in one group only one is in use. They belong to the workbench.
+    /// Of the mugs and of the tool sets only one is in use. Things without a group stand in the room.
     pub group: Option<&'static str>,
 }
 
@@ -47,6 +48,10 @@ pub const WARES: &[Ware] = &[
     ware("garland", "Garland", 35, None), ware("lamp", "Floor lamp", 40, None), ware("armchair", "Armchair", 60, None),
     ware("mug-dots", "Dotted mug", 15, Some("mug")), ware("mug-stripes", "Striped mug", 15, Some("mug")),
     ware("tools-sea", "Sea tools", 45, Some("tools")), ware("tools-berry", "Berry tools", 45, Some("tools")),
+    // Everything here makes the work faster, see `rack::Help`.
+    ware("pro-cloth", "Soft cloth", 30, Some("pro")), ware("pro-glue", "Glue gun", 35, Some("pro")), ware("pro-driver", "Fast screwdriver", 40, Some("pro")),
+    ware("pro-oil", "Oil pump", 40, Some("pro")), ware("pro-iron", "Hot iron", 45, Some("pro")), ware("pro-crank", "Winding crank", 45, Some("pro")),
+    ware("pro-spray", "Spray gun", 55, Some("pro")),
 ];
 
 /// Coins for a finished repair; `effort` is the time it takes in seconds, see `repair::effort`.
@@ -71,7 +76,7 @@ pub fn choose(keep: &mut Keep, w: &Ware) -> bool {
     } else if keep.used.remove(w.id) {
         return true;
     }
-    if w.group.is_some() {
+    if w.group.is_some_and(|g| g != "pro") {
         for other in WARES.iter().filter(|o| o.group == w.group) {
             keep.used.remove(other.id);
         }
@@ -158,14 +163,35 @@ fn shapes(id: &str) -> Vec<Shape> {
         "mug-stripes" => crate::rack::mug_of(2),
         "tools-sea" => tools(1),
         "tools-berry" => tools(2),
+        "pro-driver" => upright(Tool::Driver),
+        "pro-glue" => upright(Tool::Glue),
+        "pro-oil" => upright(Tool::Oil),
+        "pro-iron" => upright(Tool::Iron),
+        "pro-crank" => upright(Tool::Spool),
+        "pro-spray" => crate::coat::sprayer_shapes(),
+        "pro-cloth" => vec![
+            block(1.3, 0.13, 0.9, SKY, [0.0, 0.07, 0.0]), block(1.24, 0.12, 0.86, WHITE, [0.02, 0.19, 0.0]), block(1.2, 0.13, 0.84, 0x9CCBE0, [-0.01, 0.31, 0.01]),
+            block(0.12, 0.01, 0.85, CORAL, [0.36, 0.38, 0.01]), block(0.12, 0.01, 0.85, CORAL, [0.18, 0.38, 0.01]),
+        ],
         _ => vec![],
     }
+}
+
+/// A better tool that stands on its tip.
+fn upright(t: Tool) -> Vec<Shape> {
+    let mut s = crate::rack::better(t);
+    for p in &mut s {
+        // Forward becomes up.
+        p.at = [p.at[0], p.at[2], -p.at[1]];
+        p.turn = [p.turn[0] - 90.0, p.turn[1], p.turn[2]];
+    }
+    s
 }
 
 /// A tool set for the shop: a screwdriver in its dish.
 fn tools(set: usize) -> Vec<Shape> {
     let mut s = crate::rack::dish();
-    let (mut d, _) = crate::rack::tool(crate::model::Tool::Driver);
+    let (mut d, _) = crate::rack::tool(Tool::Driver);
     for p in &mut d {
         // Leaning over the rim.
         let q = Quat::from_rotation_x(-1.12);
@@ -202,7 +228,7 @@ struct Limb {
 }
 
 /// An object on the shelf.
-struct Thing {
+pub struct Thing {
     still: Pieces,
     limbs: Vec<Limb>,
     /// Where light comes out towards the eye.
@@ -213,7 +239,7 @@ struct Thing {
     yaw: f32,
     whole: Vec<Alive>,
     voice: Voice,
-    on: bool,
+    pub on: bool,
     /// How much it is at work, 0 to 1, and for how long.
     shine: f32,
     time: f32,
@@ -238,7 +264,8 @@ pub struct Room {
     time: f32,
     pub shop: bool,
     shop_k: f32,
-    pub table_page: bool,
+    /// Things for the room, for the table or for work.
+    pub page: usize,
     /// A thing that is too expensive shakes its price for a moment.
     poor: (usize, f32),
     coins: f32,
@@ -368,7 +395,7 @@ fn front_only(m: &mut Mesh) {
 }
 
 impl Thing {
-    fn new(i: usize, gfx: &mut Gfx, keep: &Keep) -> Thing {
+    pub fn new(i: usize, gfx: &mut Gfx, keep: &Keep) -> Thing {
         let mut level = levels::ALL[i]();
         if let Some(look) = keep.looks.get(level.id) {
             paint::apply(&mut level, look);
@@ -408,7 +435,11 @@ impl Thing {
         }
     }
 
-    fn update(&mut self, dt: f32) {
+    pub fn release(self, gfx: &mut Gfx) {
+        self.still.into_iter().chain(self.limbs.into_iter().flat_map(|l| l.mesh)).for_each(|m| gfx.remove(m.0));
+    }
+
+    pub fn update(&mut self, dt: f32) {
         let step = dt * if self.on { 1.4 } else { -2.2 };
         self.shine = (self.shine + step).clamp(0.0, 1.0);
         self.time += dt * self.shine;
@@ -417,7 +448,7 @@ impl Thing {
         self.sing = (self.sing - dt).max(0.0);
     }
 
-    fn draws(&self, at: Vec3, halo: Option<MeshId>, out: &mut Vec<Draw>) {
+    pub fn draws(&self, at: Vec3, halo: Option<MeshId>, out: &mut Vec<Draw>) {
         let k = ease(self.shine);
         let grow = { let a = (self.age * 2.6).min(1.0) - 1.0; 1.0 + 2.2 * a * a * a + 1.2 * a * a };
         let hop = (self.hop * PI).sin().abs();
@@ -669,7 +700,7 @@ pub struct View<'a> {
 impl Room {
     /// All buffers were lost together with the graphics context.
     pub fn forget(&mut self) {
-        *self = Room { shop: self.shop, table_page: self.table_page, coins: self.coins, ..Room::default() };
+        *self = Room { shop: self.shop, page: self.page, coins: self.coins, ..Room::default() };
     }
 
     /// Deletes all buffers. The room is built anew next time.
@@ -722,7 +753,7 @@ impl Room {
             }
             self.shape = shape;
         }
-        for w in WARES.iter().filter(|w| w.group != Some("tools")) {
+        for w in WARES.iter().filter(|w| !matches!(w.group, Some("tools" | "pro"))) {
             let here = self.wares.iter().position(|o| o.0 == w.id);
             match (keep.used.contains(w.id), here) {
                 (true, None) => {
@@ -963,23 +994,23 @@ impl Room {
         c.shadow(r, 28.0, 18.0, 0.3);
         c.rrect(r, 28.0, c.look.paper, 1.0);
         c.text(Face::Heading, 24.0, r.x + 20.0, r.y + 36.0, 0.0, lang.t("Cosy things"), c.look.ink, 1.0);
-        let half = (r.w - 40.0) * 0.5;
-        for (i, name) in ["For the room", "For the table"].into_iter().enumerate() {
-            let b = rect(r.x + 16.0 + i as f32 * (half + 8.0), r.y + 50.0, half, 36.0);
-            let on = self.table_page == (i == 1);
+        let third = (r.w - 44.0) / 3.0;
+        for (i, name) in ["For the room", "For the table", "For work"].into_iter().enumerate() {
+            let b = rect(r.x + 16.0 + i as f32 * (third + 6.0), r.y + 50.0, third, 36.0);
+            let on = self.page == i;
             c.rrect(b, 18.0, if on { accent } else { c.look.line }, 1.0);
             let name = lang.t(name);
             let size = c.fit(Face::Bold, 14.0, b.w - 16.0, name);
             c.text(Face::Bold, size, b.center().x, b.center().y + size * 0.35, 0.5, name, if on { 0xFFFFFF } else { c.look.ink }, 1.0);
-            if c.press(303 + i as u32, b.grow(3.0)).0 && !on {
-                self.table_page = i == 1;
+            if c.press([303, 304, 306][i], b.grow(3.0)).0 && !on {
+                self.page = i;
                 cues.push(Cue::Tap);
             }
         }
         let gap = 8.0;
         let w = (r.w - 32.0 - gap * 2.0) / 3.0;
         let h = (r.h - 96.0 - 14.0 - gap * 2.0) / 3.0;
-        let list = WARES.iter().enumerate().filter(|w| w.1.group.is_some() == self.table_page);
+        let list = WARES.iter().enumerate().filter(|w| match w.1.group { None => 0, Some("pro") => 2, _ => 1 } == self.page);
         for (n, (i, ware)) in list.enumerate() {
             let at = vec2(r.x + 16.0 + (n % 3) as f32 * (w + gap), r.y + 96.0 + (n / 3) as f32 * (h + gap));
             let b = rect(at.x, at.y, w, h);
@@ -1044,7 +1075,7 @@ fn portrait(gfx: &mut Gfx, id: &str, picture: usize) {
     };
     let mesh = Mesh::build(&shapes);
     let (mid, radius) = mesh.bounds();
-    let tilt = if id == "rug" { 0.9 } else if id.starts_with("tools") { 0.65 } else { 0.32 };
+    let tilt = if id == "rug" { 0.9 } else if id.starts_with("tools") || id == "pro-cloth" { 0.65 } else { 0.32 };
     let dir = vec3(0.0, tilt, 1.0).normalize();
     let eye = mid + dir * radius * 5.2;
     let vp = Mat4::perspective_rh_gl(23f32.to_radians(), 1.0, radius, radius * 12.0) * Mat4::look_at_rh(eye, mid, Vec3::Y);
@@ -1157,6 +1188,8 @@ mod tests {
         // Mending everything once buys a good part of it, but not all.
         let all: u32 = WARES.iter().map(|w| w.price).sum();
         assert!(all > welcome(levels::count()) && all < welcome(levels::count()) * 3, "{all}");
+        // Every page has nine places.
+        assert!([None, Some("pro")].iter().all(|g| WARES.iter().filter(|w| w.group == *g).count() <= 9));
     }
 
     #[test]

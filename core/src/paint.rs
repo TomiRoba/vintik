@@ -10,14 +10,20 @@ use glam::{vec2, EulerRot, Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 /// Every text of this module, so that tests can look for missing translations.
-pub const TEXTS: &[&str] = &[];
+pub const TEXTS: &[&str] = &[
+    "A coat of paint, and nobody sees the repair", "Choose a colour and lead the brush over it", "Paint the rest for me", "Our sticker is our guarantee",
+    "If it ever breaks again, we mend it for free", "Put on the sticker", "Paint it afresh", "Put on our guarantee sticker",
+];
 
 pub const COLORS: [u32; 8] = [kit::CORAL, kit::MUSTARD, kit::GREEN, kit::TEAL, kit::SKY, kit::NAVY, kit::PLUM, kit::ROSE];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sticker { Star, Heart, Flower, Paw, Lightning, Sun, Moon, Note }
+pub enum Sticker { Star, Heart, Flower, Paw, Lightning, Sun, Moon, Note, Screw }
 
-pub const STICKERS: [Sticker; 8] = [Sticker::Star, Sticker::Heart, Sticker::Flower, Sticker::Paw, Sticker::Lightning, Sticker::Sun, Sticker::Moon, Sticker::Note];
+pub const STICKERS: [Sticker; 9] = [Sticker::Star, Sticker::Heart, Sticker::Flower, Sticker::Paw, Sticker::Lightning, Sticker::Sun, Sticker::Moon, Sticker::Note, Sticker::Screw];
+
+/// The sticker of the workshop: a little screw. It is the guarantee.
+pub const GUARANTEE: usize = 8;
 
 const EDGE: u32 = kit::WHITE;
 
@@ -81,6 +87,21 @@ impl Sticker {
                 add(kit::TEAL, bar(vec2(-0.17, -0.4), vec2(-0.17, 0.4), 0.11));
                 add(kit::TEAL, bar(vec2(0.51, -0.24), vec2(0.51, 0.56), 0.11));
                 add(kit::TEAL, bar(vec2(-0.225, 0.36), vec2(0.565, 0.54), 0.22));
+            }
+            Sticker::Screw => {
+                add(kit::CORAL, dot(0.0, 0.0, 0.9));
+                // A seal: little dots all around.
+                for i in 0..14 {
+                    let p = Vec2::from_angle(i as f32 / 14.0 * TAU) * 0.73;
+                    add(EDGE, (0..8).map(|k| p + Vec2::from_angle(k as f32 / 8.0 * TAU) * 0.055).collect());
+                }
+                add(0xB37B2C, dot(0.0, -0.03, 0.52));
+                add(0xF2C14E, dot(0.0, 0.0, 0.5));
+                add(0xF7D27A, dot(-0.03, 0.04, 0.4));
+                for a in [0.45, 0.45 + PI * 0.5] {
+                    let d = Vec2::from_angle(a) * 0.33;
+                    add(0x8A5A22, bar(-d, d, 0.15));
+                }
             }
         }
         out
@@ -162,6 +183,46 @@ pub fn place(level: &Level) -> Option<Place> {
         }
     }
     best.map(|b| b.1).filter(|b| b.3 > 0.05)
+}
+
+/// The sides from which an object is painted. Below nobody sees anything.
+pub const SIDES: [Vec3; 5] = [Vec3::Z, Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Z];
+
+/// The outermost surface from every side.
+pub struct Views {
+    reach: f32,
+    step: f32,
+    seen: Vec<(Quat, Vec<f32>)>,
+}
+
+impl Views {
+    pub fn new(level: &Level) -> Views {
+        let reach = level.size * 1.25;
+        let step = 2.0 * reach / (GRID - 1) as f32;
+        let meshes: Vec<(Vec3, Quat, Mesh)> = level.parts.iter().map(|p| (p.at.into(), if p.kind == Kind::Part { Quat::IDENTITY } else { Quat::from_rotation_arc(Vec3::Z, p.dir.into()) }, Mesh::build(&p.shape))).collect();
+        let seen = SIDES.map(|d| {
+            let turn = Quat::from_rotation_arc(d, Vec3::Z);
+            let mut grid = vec![(f32::MIN, 0); GRID * GRID];
+            for (at, facing, m) in &meshes {
+                m.solid.chunks(3).for_each(|t| cover(&mut grid, t, |v| turn * (*at + *facing * v), 0, reach, step));
+            }
+            (turn, grid.into_iter().map(|g| g.0).collect())
+        });
+        Views { reach, step, seen: seen.into() }
+    }
+
+    /// The side from which a point of the surface can be touched, if there is one.
+    pub fn open(&self, p: Vec3, normal: Vec3) -> Option<usize> {
+        let mut best: Option<(f32, usize)> = None;
+        for (i, (turn, grid)) in self.seen.iter().enumerate() {
+            let (q, n) = (*turn * p, (*turn * normal).z);
+            let cell = |v: f32| ((v + self.reach) / self.step).round().clamp(0.0, (GRID - 1) as f32) as usize;
+            if n > 0.35 && q.z > grid[cell(q.y) * GRID + cell(q.x)] - self.step * 1.5 && best.is_none_or(|b| n > b.0) {
+                best = Some((n, i));
+            }
+        }
+        best.map(|b| b.1)
+    }
 }
 
 /// Looks at the object from one side and finds the middle of a disc that touches nothing else.
@@ -289,35 +350,25 @@ impl Panel {
             let p = vec2(r.x, r.y) + 8.0 + step * vec2((n % columns) as f32 + 0.5, row as f32 + 0.5);
             let (tap, held) = c.press(300 + i as u32, rect(p.x - step.x * 0.5, p.y - step.y * 0.5, step.x, step.y));
             let choice = n.checked_sub(1);
-            let on = if group == 0 { choice.map(|n| COLORS[n]) == look.paint } else { choice == look.sticker };
+            // The sticker of the workshop comes first.
+            let sticker = choice.unwrap_or(GUARANTEE);
+            let on = if group == 0 { choice.map(|n| COLORS[n]) == look.paint } else { Some(sticker) == look.sticker };
             if on {
                 c.circle(p, size + 3.0, accent, 1.0);
                 c.circle(p, size + 1.0, c.look.paper, 1.0);
             }
             let size = if held { size - 3.0 } else { size - 1.0 };
             match (group, choice) {
-                (0, None) => {
-                    c.circle(p, size, first, 1.0);
-                    // An arrow back to how it was.
-                    c.arc(p, size * 0.42, -2.4, 2.2, 2.2, EDGE, 1.0);
-                    let e = p + Vec2::from_angle(-2.4) * size * 0.42;
-                    c.line(e, e + vec2(size * 0.36, 0.0), 2.2, EDGE, 1.0);
-                    c.line(e, e + vec2(0.0, -size * 0.36), 2.2, EDGE, 1.0);
-                }
+                (0, None) => undo(c, p, size, first),
                 (0, Some(n)) => c.circle(p, size, COLORS[n], 1.0),
-                (_, None) => {
-                    c.circle(p, size, c.look.line, 1.0);
-                    let d = Vec2::from_angle(-PI * 0.25) * size * 0.5;
-                    c.line(p - d, p + d, 2.6, c.look.soft, 1.0);
-                }
-                (_, Some(n)) => STICKERS[n].draw(c, p, size),
+                _ => STICKERS[sticker].draw(c, p, size),
             }
             if tap && !on && self.open {
                 if group == 0 {
                     look.paint = choice.map(|n| COLORS[n]);
                     cue = Some(Cue::Spot(n as u32 % 6 + 1));
                 } else {
-                    look.sticker = choice;
+                    look.sticker = Some(sticker);
                     cue = Some(Cue::Snap);
                 }
             }
@@ -325,6 +376,59 @@ impl Panel {
         (c.alpha, c.shift) = (alpha, shift);
         cue
     }
+}
+
+/// The colour an object had, with an arrow back.
+fn undo(c: &mut Canvas, p: Vec2, size: f32, first: u32) {
+    c.circle(p, size, first, 1.0);
+    c.arc(p, size * 0.42, -2.4, 2.2, 2.2, EDGE, 1.0);
+    let e = p + Vec2::from_angle(-2.4) * size * 0.42;
+    c.line(e, e + vec2(size * 0.36, 0.0), 2.2, EDGE, 1.0);
+    c.line(e, e + vec2(0.0, -size * 0.36), 2.2, EDGE, 1.0);
+}
+
+/// Where the pots of paint stand above the button `done`.
+pub fn pots_area(c: &Canvas, done: Rect) -> Rect {
+    let s = c.safe;
+    if s.w > s.h * 1.3 {
+        return rect(done.x, done.y - 112.0, done.w, 100.0);
+    }
+    let w = (s.w - 24.0).min(420.0);
+    rect(s.x + (s.w - w) * 0.5, done.y - 70.0, w, 58.0)
+}
+
+/// The pots of paint. Returns whether another colour was chosen.
+pub fn pots(c: &mut Canvas, done: Rect, accent: u32, first: u32, chosen: &mut Option<u32>) -> bool {
+    let r = pots_area(c, done);
+    let columns = if c.safe.w > c.safe.h * 1.3 { 5 } else { 9 };
+    let rows = 9usize.div_ceil(columns);
+    c.shadow(r, 26.0, 12.0, 0.25);
+    c.rrect(r, 26.0, c.look.paper, 1.0);
+    let step = vec2((r.w - 16.0) / columns as f32, (r.h - 10.0) / rows as f32);
+    let size = (step.min_element() * 0.5 - 2.5).min(18.0);
+    let mut changed = false;
+    for i in 0..9usize {
+        let p = vec2(r.x + 8.0, r.y + 5.0) + step * vec2((i % columns) as f32 + 0.5, (i / columns) as f32 + 0.5);
+        let id = 340 + i as u32;
+        let (tap, held) = c.press(id, rect(p.x - step.x * 0.5, p.y - step.y * 0.5, step.x, step.y));
+        let press = c.feel(id, held);
+        let color = i.checked_sub(1).map(|n| COLORS[n]);
+        let on = color == *chosen;
+        if on {
+            c.circle(p, size + 2.0, accent, 1.0);
+            c.circle(p, size, c.look.paper, 1.0);
+        }
+        let size = size * (1.0 - 0.14 * press) - if on { 2.5 } else { 1.0 };
+        match color {
+            None => undo(c, p, size, first),
+            Some(color) => c.circle(p, size, color, 1.0),
+        }
+        if tap && !on {
+            *chosen = color;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// A brush in a round button.

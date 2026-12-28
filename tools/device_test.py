@@ -150,6 +150,17 @@ def play(d, _):
     for i in range(8):
         d.shot(f"0-start-{i}")
     time.sleep(8)
+    # The first start asks who travels and shows a film, then the story begins.
+    d.shot("1-hero")
+    d.tap(d.w * .5, d.h - 47 * k)
+    for i in range(4):
+        time.sleep(3)
+        d.shot(f"1-film-{i}")
+    d.tap(d.w - 34 * k, d.h * .06)
+    time.sleep(4)
+    d.shot("1-customer")
+    shell("input keyevent 4")
+    time.sleep(3)
     d.shot("1-title")
     blank = (d.out / "1-title.png").stat().st_size
     if blank < 60_000:
@@ -158,7 +169,11 @@ def play(d, _):
     d.tap(d.w * .5, d.h - 118 * k)
     time.sleep(4)
     d.shot("2-talk")
+    # The note, and its button.
     d.tap(d.w - 34 * k, d.h * .06)
+    time.sleep(3)
+    d.shot("2-note")
+    d.tap(d.w * .5, d.h - 55 * k)
     time.sleep(3)
     d.shot("3-work")
     d.tap(d.w * .5, d.h * .45)
